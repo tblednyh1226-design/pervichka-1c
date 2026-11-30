@@ -37,15 +37,33 @@ function iikoLiveSelectedStore(id){
   const el=document.getElementById(id);
   return String(el?.value||'');
 }
+// Persist only explicitly selected warehouse IDs, per paired MAIN device.
+function iikoLiveSavedStoreKey(id){
+  const device=typeof planGuestStored==='function'?planGuestStored()?.deviceId:'';
+  return device?'pomogator:iiko-production-store:v1:'+device+':'+id:'';
+}
+function iikoLiveStoreChanged(id){
+  const field=document.getElementById('iikoDraft'+id),key=iikoLiveSavedStoreKey(id);
+  if(key&&field){
+    try{
+      if(field.value)localStorage.setItem(key,field.value);
+      else localStorage.removeItem(key);
+    }catch(_e){}
+  }
+  if(typeof iikoDraftAutoCheck==='function')iikoDraftAutoCheck();
+}
 function iikoLiveRenderStores(){
   const options=iikoLiveState.stores.map(s=>'<option value="'+iikoDraftHtml(s.id)+'">'+
     iikoDraftHtml(s.name)+(s.code?' ('+iikoDraftHtml(s.code)+')':'')+'</option>').join('');
   for(const id of ['iikoDraftBKFrom','iikoDraftBKTo','iikoDraftPKFrom','iikoDraftPKTo']){
     const field=document.getElementById(id);
     if(!field)continue;
-    const previous=String(field.value||'');
+    const previous=String(field.value||''),key=iikoLiveSavedStoreKey(id.replace(/^iikoDraft/,''));
+    let saved='';
+    if(key)try{saved=String(localStorage.getItem(key)||'')}catch(_e){}
     field.innerHTML='<option value="">Выберите склад iiko</option>'+options;
-    if(iikoLiveState.stores.some(s=>s.id===previous))field.value=previous;
+    const selected=[previous,saved].find(value=>iikoLiveState.stores.some(store=>store.id===value));
+    if(selected)field.value=selected;
   }
 }
 function iikoLiveSetCatalog(catalog){
@@ -89,7 +107,10 @@ async function iikoLiveConnect(){
       transferLive.catalogById=new Map(transferLive.catalog.map(p=>[p.id,p]));
       transferLive.stores=iikoLiveState.stores.filter(p=>transferUUID.test(String(p.id||'')));
       transferLive.connected=true;
-      if(typeof productionDocuments!=='undefined'&&productionDocuments.length)transferRender();
+      if(typeof productionDocuments!=='undefined'&&productionDocuments.length){
+        // A transfer preview error must not disconnect the cooking-act flow.
+        try{transferRender()}catch(error){console.warn('TRANSFER_PREVIEW_UNAVAILABLE',String(error?.message||error))}
+      }
     }
     iikoLiveStatus('Подключение установлено. Получено '+iikoDraftState.catalogCount+
       ' позиций iiko и '+result.stores.length+' складов. Выберите склады БК и ПК. При несовпадениях подтвердите номенклатуру.');
@@ -124,6 +145,33 @@ async function iikoLiveEnsureCatalog(){
 function iikoLiveReceiptKey(doc,signature){
   return [doc.warehouseCode,doc.dateIncoming,signature].join('|');
 }
+function iikoLiveReadiness(which){
+  if(iikoLiveState.busy)return 'Загружается справочник iiko.';
+  if(!iikoLiveState.connected)return 'Не подключено к iiko. Нажмите «Подключиться к iiko».';
+  if(!iikoDraftState.catalogCount)return 'Номенклатура iiko ещё не загружена.';
+  if(!iikoDraftState.mappingLoaded)return iikoDraftState.mappingError||
+    'Загружаются сохранённые соответствия MAIN.';
+  const plan=typeof morningState!=='undefined'?morningState.result:null;
+  if(!plan||plan.needsColumn||!Array.isArray(plan.documents)||plan.documents.length!==2)
+    return 'Сначала сформируйте акты из плана за выбранную дату.';
+  const from=iikoDraftStore(which,'from'),to=iikoDraftStore(which,'to');
+  if(!from||!to)return 'Выберите для '+which+
+    (!from?' склад списания сырья':'')+(!from&&!to?' и':'')+
+    (!to?' склад выпуска':'')+'.';
+  const doc=iikoDraftState.documents.find(x=>x.warehouseCode===which);
+  if(!doc||!doc.items?.length)return 'Нет готовых строк. Проверьте дату и количества iiko.';
+  const warehouse=which==='BK'?'Бухара кухня':'Правда кухня';
+  const missing=iikoDraftState.mismatches.filter(x=>x.kitchen===warehouse);
+  if(missing.length)return 'Не сопоставлено '+missing.length+' строк: '+
+    missing.slice(0,3).map(x=>x.name).join('; ')+'. Исправьте соответствия ниже.';
+  if(!iikoDraftState.readyByDoc?.[which])
+    return 'Акт пока не готов. Проверьте предупреждения внизу блока.';
+  const key=iikoLiveReceiptKey(doc,iikoDraftState.signature);
+  if(iikoLiveState.submitted.has(key))return 'Этот вариант акта уже отправлен в текущем сеансе.';
+  return 'Готов к отправке: '+doc.items.length+' позиций, '+
+    Number(doc.items.reduce((sum,x)=>sum+Number(x.amount||0),0).toFixed(3))+
+    ' шт. Статус NEW, без проведения.';
+}
 function iikoLiveRefreshButtons(){
   const prepared=iikoDraftState.documents.length===2&&iikoLiveState.connected;
   for(const which of ['BK','PK']){
@@ -131,7 +179,14 @@ function iikoLiveRefreshButtons(){
     if(!btn)continue;
     const doc=iikoDraftState.documents.find(x=>x.warehouseCode===which);
     const key=doc?iikoLiveReceiptKey(doc,iikoDraftState.signature):'';
-    btn.disabled=iikoLiveState.busy||!prepared||!doc||!iikoDraftState.readyByDoc?.[which]||iikoLiveState.submitted.has(key);
+    const enabled=!iikoLiveState.busy&&prepared&&doc&&iikoDraftState.readyByDoc?.[which]&&
+      !iikoLiveState.submitted.has(key);
+    btn.disabled=!enabled;
+    const indicator=document.getElementById('iikoLiveReady'+which);
+    if(indicator){
+      indicator.textContent=iikoLiveReadiness(which);
+      indicator.style.color=enabled?'#166534':'';
+    }
   }
 }
 function iikoLiveRenderReceipts(){
@@ -148,7 +203,7 @@ async function iikoLiveSend(which){
   // Always rebuild using current plan, mappings, quantities and warehouse selections.
   const result=iikoDraftCheck();
   if(!iikoDraftState.readyByDoc?.[which]){
-    iikoLiveStatus('В акте '+which+' есть ошибки или неподтверждённая номенклатура. Отправка не выполнена.',true);
+    iikoLiveStatus('Акт '+which+': '+iikoLiveReadiness(which)+' Отправка не выполнена.',true);
     return;
   }
   const doc=iikoDraftState.documents.find(x=>x.warehouseCode===which);
