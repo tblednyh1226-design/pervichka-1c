@@ -8,30 +8,72 @@ function iikoLiveStatus(text,isError=false){
 }
 // The paired MAIN code is the only credential needed for this guest workflow.
 // The server validates this 32-character secret on EVERY catalog/upload request.
+// Read-only catalogue requests can be retried if a proxy/browser supplies an
+// incomplete or non-JSON body. NEVER retry a document upload: it may have
+// created a document even when the response cannot be read.
 async function iikoLiveCall(action,extra={}){
   const main=typeof planGuestStored==='function'?planGuestStored():null;
   if(!main?.deviceId||!/^[0-9a-f]{32}$/i.test(String(main.token||'')))
     throw Error('Подключите MAIN с сохранённым 32-символьным кодом.');
-  const controller=new AbortController();
-  const timeout=setTimeout(()=>controller.abort(),90000);
-  try{
-    const response=await fetch(IIKO_LIVE_ENDPOINT,{
-      method:'POST',cache:'no-store',
-      headers:{'Content-Type':'application/json',
-        'x-device-id':main.deviceId,'x-browser-token':main.token},
-      body:JSON.stringify({action,...extra}),signal:controller.signal
-    });
-    const result=await response.json().catch(()=>({
-      ok:false,error:'Сервер iiko вернул ответ неизвестного формата'
-    }));
-    if(!response.ok||!result.ok)
-      throw Error(result.error||'Ошибка соединения с iiko (HTTP '+response.status+')');
-    return result;
-  }catch(e){
-    if(e?.name==='AbortError')
-      throw Error('Неизвестен результат запроса: время ожидания истекло. Не отправляйте тот же акт повторно, пока не выясните результат в iiko.');
-    throw e;
-  }finally{clearTimeout(timeout)}
+  const attempts=action==='catalog'?2:1;
+  for(let attempt=0;attempt<attempts;attempt++){
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),90000);
+    try{
+      const response=await fetch(IIKO_LIVE_ENDPOINT,{
+        method:'POST',cache:'no-store',redirect:'error',
+        headers:{'Content-Type':'application/json','Accept':'application/json',
+          'x-device-id':main.deviceId,'x-browser-token':main.token},
+        body:JSON.stringify({action,...extra}),signal:controller.signal
+      });
+      const contentType=String(response.headers?.get('content-type')||'не указан');
+      let raw='';
+      try{
+        raw=await response.text();
+      }catch(e){
+        // No write retries, even for a failed response-body read.
+        const error=new Error('Не удалось прочитать ответ сервера iiko (HTTP '+
+          response.status+'). '+(action==='upload'?'Проверьте, не создан ли акт в iiko.':''));
+        error.catalogRetryable=true;
+        throw error;
+      }
+      let result;
+      try{
+        result=JSON.parse(raw.replace(/^\uFEFF/,'').trim());
+      }catch(e){
+        const error=new Error('Помогатор получил нечитаемый ответ от сервера подключения iiko: HTTP '+
+          response.status+', тип '+contentType+', размер '+raw.length+' символов. '+
+          'Ответ не является корректным JSON. '+
+          (action==='upload'?'Не повторяйте выгрузку без проверки документа в iiko.':
+          'Проверьте подключение или сообщите эти данные разработчику.'));
+        error.catalogRetryable=true;
+        throw error;
+      }
+      if(!result||typeof result!=='object'||!result.ok){
+        throw Error(result?.error||'Ошибка соединения с сервером iiko (HTTP '+response.status+')');
+      }
+      if(!response.ok){
+        throw Error(result.error||'Сервер подключения iiko вернул HTTP '+response.status);
+      }
+      return result;
+    }catch(e){
+      if(e?.name==='AbortError'){
+        const error=new Error(action==='upload'?
+          'Результат отправки неизвестен: истекло время ожидания. Проверьте акт в iiko перед повтором.':
+          'Превышено время ожидания справочника iiko.');
+        error.catalogRetryable=action==='catalog';
+        e=error;
+      }
+      if(action==='catalog'&&attempt+1<attempts&&
+         (e?.catalogRetryable||e instanceof TypeError)){
+        iikoLiveStatus('Сервер вернул некорректный ответ справочника. Повторяю безопасный запрос чтения…');
+        await new Promise(resolve=>setTimeout(resolve,500));
+        continue;
+      }
+      throw e;
+    }finally{clearTimeout(timeout)}
+  }
+  throw Error('Не удалось получить справочник iiko.');
 }
 function iikoLiveSelectedStore(id){
   const el=document.getElementById(id);
