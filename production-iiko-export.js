@@ -102,7 +102,13 @@ async function iikoDraftLoadMappings(){
     iikoDraftState.mappingLoading=false;
     iikoDraftRenderSaved();
     iikoDraftAutoCheck();
-    if(typeof transferRender==='function'&&typeof productionDocuments!=='undefined'&&productionDocuments.length)transferRender();
+    if(typeof transferRender==='function'&&typeof productionDocuments!=='undefined'&&productionDocuments.length){
+      // A transfer preview failure must not abort loading or changing saved
+      // mappings used for cooking-act exports.
+      try{transferRender()}catch(error){
+        console.warn('POMOGATOR_TRANSFER_PREVIEW_ERROR',String(error?.message||error));
+      }
+    }
   }
 }
 function iikoDraftRenderSaved(){
@@ -284,7 +290,13 @@ async function iikoDraftDeleteMapping(index){
     iikoDraftState.mappings.delete(key);
     iikoDraftRenderSaved();
     iikoDraftAutoCheck();
-    if(typeof transferRender==='function'&&typeof productionDocuments!=='undefined'&&productionDocuments.length)transferRender();
+    if(typeof transferRender==='function'&&typeof productionDocuments!=='undefined'&&productionDocuments.length){
+      // A transfer preview failure must not abort loading or changing saved
+      // mappings used for cooking-act exports.
+      try{transferRender()}catch(error){
+        console.warn('POMOGATOR_TRANSFER_PREVIEW_ERROR',String(error?.message||error));
+      }
+    }
   }catch(e){
     const status=document.getElementById('iikoDraftStatus');
     if(status)status.textContent='Не удалось удалить соответствие: '+String(e.message||e);
