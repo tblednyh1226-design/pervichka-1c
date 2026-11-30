@@ -19,7 +19,14 @@ let dirty = false, busy = false, loading = true, viewOnly = false, guestMode = f
 
 const blank = () => ({key: crypto.randomUUID(), nomenclature_id:null, code:'', name:'', qty:'', unit:'', reason:''});
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function today() {const d = new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+function today() {
+ // Dates for Kolhoz accounting are always interpreted in the St Petersburg (MSK) timezone.
+ const parts=new Intl.DateTimeFormat('en-GB',{
+  timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'
+ }).formatToParts(new Date());
+ const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));
+ return values.year+'-'+values.month+'-'+values.day;
+}
 function niceDate(s) {if(!s)return '—';const a=s.split('-');return a.length===3 ? a[2]+'.'+a[1]+'.'+a[0] : s}
 function say(message,kind='') {const top=$('notice');top.textContent=message;top.className='notice'+(kind?' '+kind:'');const beside=$('actionStatus');if(beside){beside.textContent=message;beside.className='notice'+(kind?' '+kind:'')}}
 function storeKey(){return 'kolhoz_writeoffs_unsaved_v2_'+userId+'_'+orgId}
@@ -30,6 +37,7 @@ function repaintCounts(){
  $('itemCount').textContent='· '+filled+' заполнено / '+entries.length+' строк';
 }
 function updateMode(){
+ $('docDate').min=today();
  const sent=currentStatus==='submitted'||viewOnly;
  $('editorFields').disabled=sent;
  $('itemsFields').disabled=sent;
@@ -242,7 +250,7 @@ function newForm(ask=true){
  if(ask&&dirty&&!confirm('Есть несохранённые изменения. Создать новый документ?'))return;
  if(ask||!loading)clearLocal();loading=true;
  currentId=null;revision=null;writerSecret='';currentStatus='draft';viewOnly=false;dirty=false;
- $('docDate').value=today();$('shift').value='';$('warehouse').value='';$('staffName').value='';
+ $('docDate').min=today();$('docDate').value=today();$('shift').value='';$('warehouse').value='';$('staffName').value='';
  resetEntries();paintAll();loading=false;
  say('Новый документ. Можно заполнять постепенно; изменения временно сохраняются и в этом браузере.');
  window.scrollTo({top:0,behavior:'smooth'});
@@ -270,6 +278,8 @@ function headerPayload(strict){
  if(strict&&!STAFF_NAMES.includes(staffName))throw new Error('Выберите ФИО сотрудника.');
  if(staffName&&!STAFF_NAMES.includes(staffName))throw new Error('Недопустимое ФИО сотрудника.');
  if(!date)throw new Error('Выберите дату списания.');
+ $('docDate').min=today();
+ if(date<today())throw new Error('Нельзя создавать списание задним числом. Выберите сегодняшнюю или будущую дату.');
  if(!warehouse)throw new Error('Выберите склад: Кулинария или Кондитерский цех.');
  const items=collectRows(strict);
  if(strict&&!items.length)throw new Error('Нельзя отправить пустое списание.');
@@ -680,6 +690,9 @@ async function init(){
 }
 $('addRowBtn').addEventListener('click',()=>{entries.push(blank());paintRows();persist()});
 for(const field of ['docDate','shift','warehouse','staffName'])$(field).addEventListener('change',persist);
+$('docDate').addEventListener('focus',()=>{$('docDate').min=today()});
+window.addEventListener('focus',()=>{$('docDate').min=today()});
+window.addEventListener('pageshow',()=>{$('docDate').min=today()});
 $('newBtn').addEventListener('click',()=>newForm());
 $('saveBtn').addEventListener('click',saveDraft);
 $('submitBtn').addEventListener('click',submit);
