@@ -400,7 +400,9 @@ function planBridgePreview(arraybuffer) {
     el.textContent='Исходный Excel получен, но лист за '+formatted+' отсутствует.';
     return;
   }
-  const ws=book.Sheets[sheet];
+  // Metadata-only workbook loads names, not cell contents. Load the selected
+  // date on demand instead of reading book.Sheets[sheet] before it exists.
+  const ws=morningSheetOnDemand(book,sheet);
   const range=ws['!ref']?XLSX.utils.decode_range(ws['!ref']):null;
   const rows=range?range.e.r-range.s.r+1:0;
   const cols=range?range.e.c-range.s.c+1:0;
