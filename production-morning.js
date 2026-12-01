@@ -163,6 +163,18 @@ function morningSelectSheet(){
   if(!chosen||!morningState.book?.SheetNames.includes(chosen))return;
   const entry=morningParseSheetDate(chosen);
   if(!entry){
+    // The operator selected a non-day sheet: invalidate any previous
+    // prepared act to avoid exporting the wrong day by mistake.
+    morningState.selectedSheet='';
+    morningState.result=null;
+    const preview=document.getElementById('morningPreview');
+    if(preview)preview.innerHTML='';
+    for(const id of ['morningExportBtn','morningExportBKBtn','morningExportPKBtn']){
+      const button=document.getElementById(id);
+      if(button)button.hidden=true;
+    }
+    if(typeof iikoDraftInvalidate==='function')
+      iikoDraftInvalidate('Выбрана вкладка без даты — акты сняты с выгрузки.');
     const status=document.getElementById('morningStatus');
     if(status)status.textContent='Вкладка «'+chosen+'» есть в Excel, но в названии не удалось определить календарную дату. Выберите датированный лист.';
     return;
