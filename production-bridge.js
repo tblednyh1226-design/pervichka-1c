@@ -415,7 +415,7 @@ function planBridgeDownload() {
   a.href=url;a.download=planBridgeFileName;document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
-async function planBridgeImportDownload(url,label,jobId){
+async function planBridgeImportDownload(url,label,jobId,sourceReadyAt=null){
   if(!url||!jobId)throw Error('Сервер не предоставил адрес и номер Excel.');
   const bytes=await planGuestDownloadExcel(url,jobId,text=>planBridgeStatus(text));
   // The downloaded file remains available even if the chosen date cannot be
@@ -426,12 +426,19 @@ async function planBridgeImportDownload(url,label,jobId){
   if(download)download.hidden=false;
   planBridgeStatus('Excel получен ('+(bytes.byteLength/1048576).toFixed(1)+' МБ). Открываю выбранный день…');
   await new Promise(resolve=>setTimeout(resolve,0));
+  const sourceDate=sourceReadyAt?new Date(sourceReadyAt):null;
+  const isOld=sourceDate&&Number.isFinite(sourceDate.getTime())&&
+    Date.now()-sourceDate.getTime()>48*60*60*1000;
   try{
     planBridgePreview(bytes);
-    planBridgeStatus(label+' В iiko ничего не передавалось.');
+    planBridgeStatus(label+(isOld?' Внимание: файлу больше 2 суток; нужной даты может не быть.':'')+
+      ' В iiko ничего не передавалось.',Boolean(isOld));
   }catch(e){
     planBridgeStatus('Excel с MAIN получен и доступен для скачивания, но выбранный день не прочитан: '+
       String(e.message||e)+'. Выберите другой лист/дату, не создавая повторного задания.',true);
+  }finally{
+    if(typeof morningSetSource==='function'&&typeof morningState!=='undefined'&&morningState.book)
+      morningSetSource('Последний сохранённый план с MAIN',sourceReadyAt);
   }
 }
 async function planBridgeLoadLatest(){
@@ -457,7 +464,7 @@ async function planBridgeLoadLatest(){
     }
     const finished=latest.finished_at?new Date(latest.finished_at)
       .toLocaleString('ru-RU',{timeZone:'Europe/Moscow',hour12:false}):'время не указано';
-    await planBridgeImportDownload(latest.download_url,'Открыт последний готовый файл MAIN от '+finished+' (Москва).',latest.job_id);
+    await planBridgeImportDownload(latest.download_url,'Открыт последний готовый файл MAIN от '+finished+' (Москва).',latest.job_id,latest.finished_at);
   }catch(e){planBridgeStatus('Ошибка получения готового файла: '+(e.message||e),true)}
   finally{planBridgeBusy=false;if(btn)btn.disabled=false;}
 }
@@ -482,7 +489,7 @@ async function planBridgeRequest() {
       const r=await planBridgeCall('status',{job_id:job.job_id});
       if(r.status==='failed')throw new Error('MAIN: '+(r.error||'Ошибка чтения файла'));
       if(r.status==='completed'){
-        await planBridgeImportDownload(r.download_url,'Готово: свежий Excel получен с MAIN.',job.job_id);
+        await planBridgeImportDownload(r.download_url,'Готово: свежий Excel получен с MAIN.',job.job_id,r.finished_at||new Date().toISOString());
         await planBridgeDeviceStatus();
         return;
       }
