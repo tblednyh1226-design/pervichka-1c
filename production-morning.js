@@ -1,5 +1,5 @@
 /* Date-selected production act preparation. Does not contact iiko or post documents. */
-let morningState={book:null,bytes:null,fileName:'',result:null,selectedColumn:null,selectedSheet:''};
+let morningState={book:null,bytes:null,fileName:'',result:null,selectedColumn:null,selectedSheet:'',sourceReadyAt:null,sourceLabel:''};
 
 function morningNorm(v) {
   return String(v??'').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();
@@ -66,6 +66,8 @@ function morningBuildSelectedDate() {
   }catch(e){
     if(status)status.textContent='Не удалось подготовить акты: '+(e.message||e);
     if(typeof iikoDraftInvalidate==='function')iikoDraftInvalidate('Акты не подготовлены: '+(e.message||e)+'. Сверка iiko не выполнена.');
+    // Never leave the date picker unpopulated after an unsuccessful preview.
+    if(morningState.book)morningSyncSheetPicker();
   }
 }
 document.addEventListener('DOMContentLoaded',morningInitDate);
@@ -92,15 +94,52 @@ function morningMatchSheet(name,date){
   return Boolean(parsed&&parsed.day===Number(date.day)&&parsed.month===Number(date.month)&&
     (parsed.year===null||parsed.year===Number(date.year)));
 }
+// Always report which workbook is actually in memory. Selecting an Excel tab
+// does not fetch a fresh plan from MAIN, so old files must be obvious.
+function morningSetSource(label,readyAt){
+  morningState.sourceLabel=String(label||'');
+  morningState.sourceReadyAt=readyAt||null;
+  morningRenderWorkbookInfo();
+}
+function morningRenderWorkbookInfo(){
+  const el=document.getElementById('morningWorkbookInfo');
+  if(!el)return;
+  const book=morningState.book;
+  if(!book?.SheetNames?.length){
+    el.textContent='Excel ещё не загружен. Сначала получите план с MAIN или выберите файл.';
+    return;
+  }
+  const dated=book.SheetNames.filter(x=>morningParseSheetDate(x));
+  const recent=dated.slice(-8);
+  let txt='Загружен файл «'+morningState.fileName+'» — всего вкладок: '+book.SheetNames.length+
+    ', с распознанной датой: '+dated.length+'.';
+  if(recent.length)txt+=' Последние вкладки с датами: '+recent.join(' · ')+'.';
+  else txt+=' Названия вкладок не содержат дат в распознаваемом формате.';
+  if(morningState.sourceLabel)txt+=' Источник: '+morningState.sourceLabel+'.';
+  if(morningState.sourceReadyAt){
+    const stamp=new Date(morningState.sourceReadyAt);
+    if(Number.isFinite(stamp.getTime())){
+      txt+=' Файл создан: '+stamp.toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК.';
+      if(Date.now()-stamp.getTime()>48*60*60*1000)
+        txt+=' ВНИМАНИЕ: сохранённому файлу больше двух суток. Для актуальных дат нужен новый план.';
+    }
+  }
+  el.textContent=txt;
+}
+
 function morningSyncSheetPicker(){
   const picker=document.getElementById('morningSheetSelect');
   if(!picker)return;
   const names=morningState.book?.SheetNames||[];
   const choices=names.filter(name=>morningParseSheetDate(name));
   if(!choices.length){
-    picker.innerHTML='<option value="">Нет листов с датами в Excel</option>';
-    picker.disabled=true;
+    // Show sheet names rather than an unusable disabled selector. Unknown
+    // formats will be reported clearly on selection instead of hidden.
+    picker.innerHTML='<option value="">Не распознаны даты: проверьте названия вкладок</option>'+
+      names.map(n=>'<option value="'+morningEscape(n)+'">'+morningEscape(n)+'</option>').join('');
+    picker.disabled=!names.length;
     morningState.selectedSheet='';
+    morningRenderWorkbookInfo();
     return;
   }
   picker.disabled=false;
@@ -116,13 +155,18 @@ function morningSyncSheetPicker(){
     morningState.selectedSheet='';
     picker.value=matches.length===1?matches[0]:'';
   }
+  morningRenderWorkbookInfo();
 }
 function morningSelectSheet(){
   const picker=document.getElementById('morningSheetSelect');
   const chosen=String(picker?.value||'');
   if(!chosen||!morningState.book?.SheetNames.includes(chosen))return;
   const entry=morningParseSheetDate(chosen);
-  if(!entry)return;
+  if(!entry){
+    const status=document.getElementById('morningStatus');
+    if(status)status.textContent='Вкладка «'+chosen+'» есть в Excel, но в названии не удалось определить календарную дату. Выберите датированный лист.';
+    return;
+  }
   const dateInput=document.getElementById('morningDateInput');
   let reference=String(dateInput?.value||'');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(reference))reference=morningTomorrowMoscow().iso;
@@ -365,6 +409,7 @@ function morningPrintResult(){
 }
 function morningPrepareBook(book,name,bytes=null){
   morningState.selectedSheet='';
+  morningState.sourceReadyAt=null;morningState.sourceLabel='';
   morningState.book=book;morningState.bytes=bytes;morningState.fileName=name||'План производства.xlsx';
   morningSyncSheetPicker();
   if(typeof iikoDraftInvalidate==='function')iikoDraftInvalidate('Загружен другой Excel. Проверь акты перед выгрузкой.');
@@ -461,7 +506,14 @@ async function morningLoadManualBlob(file){
     if(status)status.textContent='Читаю файл '+file.name+'…';
     const bytes=await file.arrayBuffer();
     morningPrepareFromBytes(bytes,file.name);
-    await morningSaveLocalWorkbook(bytes,file.name);
+    morningSetSource('Выбран вручную',file.lastModified||null);
+    try{
+      await morningSaveLocalWorkbook(bytes,file.name);
+    }catch(error){
+      // IndexedDB is an optional cache. A quota/private-mode error must not
+      // undo a valid Excel file or prevent the user selecting its day.
+      console.warn('POMOGATOR_LOCAL_EXCEL_CACHE_FAILED',String(error?.message||error));
+    }
     if(fileStatus)fileStatus.textContent='Файл выбран: '+file.name+' ('+morningState.book.SheetNames.length+' листов)';
   }catch(err){
     const message='Ошибка ручной загрузки: '+(err?.message||err);
@@ -513,6 +565,7 @@ async function morningLoadSavedWorkbook(){
   }finally{db.close();}
   if(!item)return false;
   morningPrepareFromBytes(item.bytes,item.name);
+  morningSetSource('Последняя локальная копия',item.savedAt||null);
   const el=document.getElementById('morningManualFileStatus');
   if(el)el.textContent='Открыт сохранённый файл: '+item.name;
   return true;
