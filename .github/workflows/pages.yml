@@ -18,6 +18,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate frontend scripts
+        run: |
+          for f in app.js production-morning.js production-bridge.js production-iiko-export.js production-iiko-live.js production-iiko.js production-tabs.js production-transfers-live.js customer-invoices.js; do
+            node --check "$f"
+          done
+      - name: Test production date selection
+        run: node tests/production-dates.test.cjs
       - uses: actions/configure-pages@v5
         with:
           enablement: true
