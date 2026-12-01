@@ -1,5 +1,5 @@
 /* Date-selected production act preparation. Does not contact iiko or post documents. */
-let morningState={book:null,bytes:null,fileName:'',result:null,selectedColumn:null};
+let morningState={book:null,bytes:null,fileName:'',result:null,selectedColumn:null,selectedSheet:''};
 
 function morningNorm(v) {
   return String(v??'').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();
@@ -33,6 +33,8 @@ function morningSelectedDate() {
   return morningDateFromISO(document.getElementById('morningDateInput')?.value);
 }
 function morningDateChanged() {
+  // An explicit calendar-date change takes priority over an earlier sheet pick.
+  morningState.selectedSheet='';
   if(morningState.book)morningSyncSheetPicker();
   if(!morningState.book){
     const status=document.getElementById('morningStatus');
@@ -68,65 +70,81 @@ function morningBuildSelectedDate() {
 }
 document.addEventListener('DOMContentLoaded',morningInitDate);
 
-function morningMatchSheet(name,date){
-  const s=String(name);
-  const day=Number(date.day),month=Number(date.month);
-  // Excel tabs can be "02.11Пн" or "2.11Пн": preserve optional leading zero.
-  const d=day<10?'0?'+day:String(day);
-  const mth=month<10?'0?'+month:String(month);
-  const pattern=new RegExp('(^|\\D)'+d+'\\s*[.\\/-]\\s*'+mth+
-    '(?:\\s*[.\\/-]\\s*(\\d{2,4}))?(?!\\d)','g');
-  let m;
-  while((m=pattern.exec(s))){
-    const yr=m[2];
-    if(!yr||Number(yr)===Number(date.year)||Number(yr)===Number(date.year.slice(-2)))return true;
-  }
-  return false;
-}
+// Read the date from a worksheet name, including common prefixes/suffixes.
+// Names such as "02.12Ср", "План 02.12 Ср", "2.12.2026" and "2026-12-02"
+// should all be selectable; summary tabs are not production dates.
 function morningParseSheetDate(sheet){
-  // Selectable date tabs: "02.11Пн", "2.11 Пн", "02.11.2026" etc.
-  const m=/^\s*(0?[1-9]|[12]\d|3[01])\s*[.\/-]\s*(0?[1-9]|1[0-2])(?:(?:\s*[.\/-]\s*)(\d{2,4}))?(?!\d)/.exec(String(sheet));
-  if(!m)return null;
-  const day=Number(m[1]),month=Number(m[2]);
-  const y=m[3]?Number(m[3]):null;
-  const year=y===null?null:y<100?2000+y:y;
-  const check=new Date(Date.UTC(year||2026,month-1,day));
+  const label=String(sheet||'');
+  const iso=/(?:^|[^\d])((?:19|20)\d{2})[-.\/](0?[1-9]|1[0-2])[-.\/](0?[1-9]|[12]\d|3[01])(?!\d)/.exec(label);
+  const local=iso?null:/(?:^|[^\d])(0?[1-9]|[12]\d|3[01])\s*[.\/-]\s*(0?[1-9]|1[0-2])(?:(?:\s*[.\/-]\s*)(\d{4}|\d{2}))?(?!\d)/.exec(label);
+  if(!iso&&!local)return null;
+  const day=Number(iso?iso[3]:local[1]),month=Number(iso?iso[2]:local[2]);
+  const rawYear=iso?Number(iso[1]):local[3]?Number(local[3]):null;
+  const year=rawYear===null?null:rawYear<100?2000+rawYear:rawYear;
+  // Yearless tab names can include 29 February; use a leap year to validate
+  // their day/month combination, then resolve the real year on selection.
+  const check=new Date(Date.UTC(year||2000,month-1,day));
   if(check.getUTCDate()!==day||check.getUTCMonth()+1!==month)return null;
   return {day,month,year};
+}
+function morningMatchSheet(name,date){
+  const parsed=morningParseSheetDate(name);
+  return Boolean(parsed&&parsed.day===Number(date.day)&&parsed.month===Number(date.month)&&
+    (parsed.year===null||parsed.year===Number(date.year)));
 }
 function morningSyncSheetPicker(){
   const picker=document.getElementById('morningSheetSelect');
   if(!picker)return;
   const names=morningState.book?.SheetNames||[];
-  const choices=names.filter(n=>morningParseSheetDate(n));
+  const choices=names.filter(name=>morningParseSheetDate(name));
   if(!choices.length){
-    picker.innerHTML='<option value="">Сначала загрузите план Excel</option>';
+    picker.innerHTML='<option value="">Нет листов с датами в Excel</option>';
     picker.disabled=true;
+    morningState.selectedSheet='';
     return;
   }
   picker.disabled=false;
-  picker.innerHTML='<option value="">Выберите вкладку Excel</option>'+choices.map(n=>
-    '<option value="'+morningEscape(n)+'">'+morningEscape(n)+'</option>').join('');
-  const date=morningSelectedDate();
-  const matches=choices.filter(n=>morningMatchSheet(n,date));
-  picker.value=matches.length===1?matches[0]:'';
+  picker.innerHTML='<option value="">Выберите день из Excel</option>'+choices.map(name=>
+    '<option value="'+morningEscape(name)+'">'+morningEscape(name)+'</option>').join('');
+  let date=null;
+  try{date=morningSelectedDate()}catch(_e){}
+  const matches=date?choices.filter(name=>morningMatchSheet(name,date)):[];
+  const manual=morningState.selectedSheet;
+  if(manual&&matches.includes(manual)){
+    picker.value=manual;
+  }else{
+    morningState.selectedSheet='';
+    picker.value=matches.length===1?matches[0]:'';
+  }
 }
 function morningSelectSheet(){
   const picker=document.getElementById('morningSheetSelect');
-  if(!picker?.value)return;
-  const entry=morningParseSheetDate(picker.value);
+  const chosen=String(picker?.value||'');
+  if(!chosen||!morningState.book?.SheetNames.includes(chosen))return;
+  const entry=morningParseSheetDate(chosen);
   if(!entry)return;
   const dateInput=document.getElementById('morningDateInput');
-  let selectedYear=Number(String(dateInput?.value||'').slice(0,4));
-  if(!Number.isInteger(selectedYear)||selectedYear<2000||selectedYear>2100){
-    selectedYear=Number(morningTomorrowMoscow().year);
+  let reference=String(dateInput?.value||'');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(reference))reference=morningTomorrowMoscow().iso;
+  let year=entry.year;
+  if(year===null){
+    const refYear=Number(reference.slice(0,4)),refTime=Date.parse(reference+'T12:00:00Z');
+    // Yearless dates near New Year belong to the closest calendar year.
+    const options=[refYear-2,refYear-1,refYear,refYear+1,refYear+2]
+      .map(y=>({y,iso:y+'-'+String(entry.month).padStart(2,'0')+'-'+String(entry.day).padStart(2,'0')}))
+      .filter(x=>{try{morningDateFromISO(x.iso);return true}catch(_e){return false}})
+      .sort((a,b)=>Math.abs(Date.parse(a.iso+'T12:00:00Z')-refTime)-
+                    Math.abs(Date.parse(b.iso+'T12:00:00Z')-refTime));
+    if(!options.length)throw Error('Для выбранной вкладки не удалось определить год.');
+    year=options[0].y;
   }
-  const year=entry.year||selectedYear;
   const iso=String(year)+'-'+String(entry.month).padStart(2,'0')+'-'+String(entry.day).padStart(2,'0');
-  morningDateFromISO(iso); // Reject invalid calendar date without changing input.
+  morningDateFromISO(iso);
+  morningState.selectedSheet=chosen;
   if(dateInput)dateInput.value=iso;
   morningBuildSelectedDate();
 }
+
 function morningRgb(color){
   if(!color||typeof color.rgb!=='string')return null;
   const raw=color.rgb.replace(/^#/,'').toUpperCase();
@@ -151,9 +169,14 @@ function morningNumber(v){
   return Number.isFinite(n)?n:null;
 }
 function morningDateBook(book,date){
+  // When the user explicitly picks an Excel tab, use that exact worksheet.
+  // Never look for another similarly named tab and silently overwrite the pick.
+  const manuallySelected=morningState.selectedSheet;
+  if(manuallySelected&&book.SheetNames.includes(manuallySelected)&&morningMatchSheet(manuallySelected,date))
+    return manuallySelected;
   const names=book.SheetNames.filter(n=>morningMatchSheet(n,date));
   if(!names.length)throw Error('Нет вкладки с датой '+date.day+'.'+date.month+'.'+date.year+'. Выберите дату из списка вкладок Excel ниже.');
-  if(names.length!==1)throw Error('Найдено несколько вкладок на '+date.day+'.'+date.month+': '+names.join(', ')+'. Нужно уточнить дату.');
+  if(names.length!==1)throw Error('На эту дату найдено несколько вкладок: '+names.join(', ')+'. Выберите нужную непосредственно из списка Excel.');
   return names[0];
 }
 function morningGetHeader(rows){
@@ -341,6 +364,7 @@ function morningPrintResult(){
   if(typeof iikoLiveEnsureCatalog==='function')void iikoLiveEnsureCatalog();
 }
 function morningPrepareBook(book,name,bytes=null){
+  morningState.selectedSheet='';
   morningState.book=book;morningState.bytes=bytes;morningState.fileName=name||'План производства.xlsx';
   morningSyncSheetPicker();
   if(typeof iikoDraftInvalidate==='function')iikoDraftInvalidate('Загружен другой Excel. Проверь акты перед выгрузкой.');
