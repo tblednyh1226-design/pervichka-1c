@@ -85,6 +85,13 @@ selection.value='Свод';ctx.morningSelectSheet();
 assert.match(elements.get('morningStatus').textContent,/не удалось определить календарную дату/);
 
 date.value='2026-12-02';
+ctx.morningPrepareBook({SheetNames:['02.12Ср','Свод'],Sheets:{}},'with-summary.xlsx');
+assert.ok(state.result,'A dated sheet should prepare an act');
+selection.value='Свод';ctx.morningSelectSheet();
+assert.equal(state.result,null,'Choosing an undated tab must clear previous acts');
+assert.equal(elements.get('morningExportBKBtn').hidden,true);
+
+date.value='2026-12-02';
 ctx.morningPrepareBook({SheetNames:['02.12Ср','03.12Чт'],Sheets:{}},'plan.xlsx');
 ctx.morningAnalyze=()=>{throw Error('An Excel row has an unexpected layout')};
 ctx.morningBuildSelectedDate();
