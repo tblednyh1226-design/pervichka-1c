@@ -143,8 +143,12 @@ function morningSyncSheetPicker(){
     return;
   }
   picker.disabled=false;
-  picker.innerHTML='<option value="">Выберите день из Excel</option>'+choices.map(name=>
-    '<option value="'+morningEscape(name)+'">'+morningEscape(name)+'</option>').join('');
+  // Always expose all actual workbook tabs. A strange date format must be
+  // visible to the operator instead of silently vanishing from the list.
+  // Non-date tabs are labelled and cannot be used to prepare a cooking act.
+  picker.innerHTML='<option value="">Выберите день из Excel</option>'+names.map(name=>
+    '<option value="'+morningEscape(name)+'">'+morningEscape(name)+
+    (morningParseSheetDate(name)?'':' (дата не распознана)')+'</option>').join('');
   let date=null;
   try{date=morningSelectedDate()}catch(_e){}
   const matches=date?choices.filter(name=>morningMatchSheet(name,date)):[];
