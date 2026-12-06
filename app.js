@@ -216,6 +216,16 @@ function orderSection(row){
  }
  return null;
 }
+// The confectionery list has a visible line dividing two consecutive blocks:
+// products above it are for Culinary, those below for Restaurant.
+// When cell borders are unavailable from an imported XLSX, the first product
+// explicitly marked "Ресторан" anchors the beginning of the lower block.
+// Subsequent new products inherit that block even without a suffix in the name.
+function confectioneryPartFromProduct(name){
+ const value=normOrderText(name).replace(/\\s+/g,' ').trim();
+ if(/(?:^|\\s)ресторан$/u.test(value))return 'Ресторан';
+ return null;
+}
 function isExcludedOrderRoll(name){
  return /(?:^|[^\p{L}\p{N}])ролл(?:ы|а|ов|ами|ом|ам|ах|е|у)?(?=$|[^\p{L}\p{N}])/iu.test(name);
 }
@@ -250,6 +260,7 @@ function collectCustomerOrderRows(sheets,fallbackDate){
  }
  for(const [si,sheet] of sheets.entries()){
   let section=sheet.bakery?'bakery':sheet.confectionery?'confectionery':'main';
+  let confectioneryPart=section==='confectionery'?'Кулинария':null;
   let cols=new Map();
   for(const [ri,row] of sheet.rows.entries()){
    if(!Array.isArray(row))continue;
@@ -266,15 +277,25 @@ function collectCustomerOrderRows(sheets,fallbackDate){
    if(normOrderText(row[0])==='элемент номенклатуры')continue;
    const hasQty=[...cols.keys()].some(col=>Number.isFinite(orderNumber(row[col]))&&orderNumber(row[col])!==0);
    const tag=!hasQty?orderSection(row):null;
-   if(tag){section=tag;continue}
+   if(tag){
+    if(tag==='confectionery'&&section!=='confectionery')confectioneryPart='Кулинария';
+    if(tag!=='confectionery')confectioneryPart=null;
+    section=tag;continue;
+   }
    if(section==='japan'||!hasQty)continue;
    const name=typeof row[1]==='string'?row[1].trim():'';
    if(!name||isExcludedOrderRoll(name)||isExcludedOrderSoySauce(name))continue;
+   if(section==='confectionery'){
+    // The line is immediately before the first "Ресторан" product.
+    // Once crossed, *all* lower rows (including newly added names) belong there.
+    if(confectioneryPartFromProduct(name)==='Ресторан')confectioneryPart='Ресторан';
+    if(!confectioneryPart)confectioneryPart='Кулинария';
+   }
    for(const [col,{buyer,point}] of cols){
     const qty=orderNumber(row[col]);
     if(!Number.isFinite(qty)||qty===0)continue;
     const price=Number(row[2]),key=point.key;
-    const item={name,qty,unit:row[3]??'',price:Number.isFinite(price)?price:'',date:fallbackDate,buyer:buyer.replace(/Гаюнова/gi,'Горюнова'),supplier:String(row[6]??'').trim(),point:point.name};
+    const item={name,qty,unit:row[3]??'',price:Number.isFinite(price)?price:'',date:fallbackDate,buyer:buyer.replace(/Гаюнова/gi,'Горюнова'),supplier:String(row[6]??'').trim(),point:point.name,confectioneryPart:section==='confectionery'?confectioneryPart:null};
     if(section==='bakery'){
      const sig=JSON.stringify([key,normOrderText(name),qty,normOrderText(item.unit),item.price]);
      if(si===0)bakeryFromMain.add(sig);
@@ -332,24 +353,18 @@ async function processOrders(){
   preparedOrders.push({title:kind+' · '+point.name+(detail?' · '+detail:''),filename,rows});
  };
  for(const point of points)add('Основной',point,main[point.key]||[],'основной');
- const newlyUnclassified=[];
  for(const point of points){
   const items=conf[point.key]||[];
   if(point.basePoint==='Просвещение 80'){
-   const kitchen=items.filter(x=>normOrderText(x.name).includes('кулинария'));
-   const restaurant=items.filter(x=>normOrderText(x.name).includes('ресторан')||
-    ['торт морковный ланч','торт медовик ланч','три шоколада ланч'].includes(normOrderText(x.name)));
-   // Previously any new dessert without "Кулинария"/"Ресторан" vanished.
-   // Preserve the established routing and export every unclassified item separately.
-   const routed=new Set([...kitchen,...restaurant]);
-   const other=items.filter(x=>!routed.has(x));
-   add('Кондитерский',point,kitchen,'кондитерский','Кулинария');
+   // Route by the two consecutive blocks in the original Excel, not by
+   // suffixes in each product name. New rows inherit their block.
+   const culinary=items.filter(x=>x.confectioneryPart==='Кулинария');
+   const restaurant=items.filter(x=>x.confectioneryPart==='Ресторан');
+   add('Кондитерский',point,culinary,'кондитерский','Кулинария');
    add('Кондитерский',point,restaurant,'кондитерский','Ресторан');
-   add('Кондитерский',point,other,'кондитерский','Без подразделения');
-   for(const item of other)newlyUnclassified.push(point.name+': '+item.name);
   }else add('Кондитерский',point,items,'кондитерский');
  }
  ordersstatus.textContent='Точки по столбцам Excel: '+points.map(p=>p.name+' ('+((main[p.key]||[]).length+(conf[p.key]||[]).length)+' поз.)').join('; ')+'. Япония, роллы и соевый соус исключены. Выпечка входит в основные заказы, кондитерка — отдельно.'+(unknownPoints.length?' Не найдены названия точек для: '+unknownPoints.join(', ')+'. Эти заказы оставлены отдельными файлами по столбцам.':'')+(skippedBakerySheet?' Не найдены столбцы заказов на листе выпечки.':'')
  +(skippedConfectionerySheet?' Не найдены столбцы заказов на листе кондитерского цеха.':'')
- +(newlyUnclassified.length?' Новые кондитерские позиции без пометки «Кулинария»/«Ресторан» вынесены в отдельный файл «Без подразделения»: '+[...new Set(newlyUnclassified)].join('; ')+'.':'');
+ +' Для Просвещения 80 кондитерские позиции делятся на Кулинарию и Ресторан по двум последовательным блокам исходного Excel.';
  ordersresult.innerHTML='<button id="ordersdownloadall" class="primary" onclick="downloadAllPreparedOrders()">Скачать все одним разом (ZIP)</button><div class="orderlist">'+preparedOrders.map((x,i)=>'<div class="orgrow"><span><b>'+esc(x.title)+'</b><small>'+x.rows.length+' поз. · '+x.rows.reduce((s,r)=>s+(Number(r.qty)||0)*(Number(r.price)||0),0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽</small></span><button class="orderdownload" onclick="downloadPreparedOrder('+i+')">Скачать XLSX</button></div>').join('')+'</div>'}catch(e){console.error(e);ordersstatus.textContent='Ошибка: '+(e.message||e)}finally{ordersbtn.disabled=false}}
