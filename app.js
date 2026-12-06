@@ -222,8 +222,8 @@ function orderSection(row){
 // explicitly marked "Ресторан" anchors the beginning of the lower block.
 // Subsequent new products inherit that block even without a suffix in the name.
 function confectioneryPartFromProduct(name){
- const value=normOrderText(name).replace(/\\s+/g,' ').trim();
- if(/(?:^|\\s)ресторан$/u.test(value))return 'Ресторан';
+ const value=normOrderText(name).replace(/\s+/g,' ').trim();
+ if(/(?:^|\s)ресторан$/u.test(value))return 'Ресторан';
  return null;
 }
 function isExcludedOrderRoll(name){
