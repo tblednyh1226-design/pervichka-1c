@@ -210,7 +210,8 @@ function orderSection(row){
   const s=orderSectionName(cell);
   if(s==='пекарня'||s==='выпечка'||s==='хлебобулочные изделия')return 'bakery';
   if(s==='кулинария япония'||s==='япония')return 'japan';
-  if(s.includes('кондитерские изделия')&&(/^категория\s*:/i.test(cell)||/^кондитерские изделия$/.test(s)))return 'confectionery';
+  if(/(?:кондитерск|десерт|пирожн|торт|чизкейк)/u.test(s) &&
+     (/^категория\s*:/i.test(cell)||/^(?:кондитерские изделия|кондитерский цех|кондитерка|десерты|пирожные|торты|чизкейки)$/u.test(s)))return 'confectionery';
   if(/^категория\s*:/i.test(cell)||s==='кулинария')return 'main';
  }
  return null;
@@ -233,6 +234,7 @@ function collectCustomerOrderRows(sheets,fallbackDate){
  const bakeryFromMain=new Set();
  let sawColumns=false;
  let skippedBakerySheet=false;
+ let skippedConfectionerySheet=false;
  function registerPoint(meta,sheet,si){
   const axis=normOrderText(meta.basePoint);
   const slot=orderColumnName(meta.col);
@@ -247,7 +249,7 @@ function collectCustomerOrderRows(sheets,fallbackDate){
   return point;
  }
  for(const [si,sheet] of sheets.entries()){
-  let section=sheet.bakery?'bakery':'main';
+  let section=sheet.bakery?'bakery':sheet.confectionery?'confectionery':'main';
   let cols=new Map();
   for(const [ri,row] of sheet.rows.entries()){
    if(!Array.isArray(row))continue;
@@ -283,6 +285,7 @@ function collectCustomerOrderRows(sheets,fallbackDate){
    }
   }
   if(sheet.bakery&&!cols.size)skippedBakerySheet=true;
+  if(sheet.confectionery&&!cols.size)skippedConfectionerySheet=true;
  }
  if(!sawColumns)throw new Error('Не найдены столбцы заказов точек. Проверьте заголовки «Заказ ...».');
  const used=[...points.values()].filter(p=>main[p.key]?.length||conf[p.key]?.length);
@@ -296,7 +299,7 @@ function collectCustomerOrderRows(sheets,fallbackDate){
    p.name+=(p.si===0?' · столбец '+p.slot:' · '+p.sheetName+' · столбец '+p.slot);
   for(const row of [...(main[p.key]||[]),...(conf[p.key]||[])])row.point=p.name;
  }
- return {main,conf,points:used,skippedBakerySheet,unknownPoints:used.filter(p=>!p.basePoint).map(p=>p.name)};
+ return {main,conf,points:used,skippedBakerySheet,skippedConfectionerySheet,unknownPoints:used.filter(p=>!p.basePoint).map(p=>p.name)};
 }
 function buildOrderBook(rows){const aoa=rows.map(r=>[r.name,'',r.qty,r.unit,r.price,r.date]);const ws=XLSX.utils.aoa_to_sheet(aoa,{cellDates:true});ws['!cols']=[{wch:48},{wch:15},{wch:12},{wch:14},{wch:12},{wch:14}];for(let r=0;r<aoa.length;r++){const a=ws[XLSX.utils.encode_cell({r,c:5})];if(a)a.z='dd.mm.yyyy'}const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Заказ');return wb}
 function downloadPreparedOrder(i){const x=preparedOrders[i];XLSX.writeFile(buildOrderBook(x.rows),x.filename,{compression:true})}
@@ -309,15 +312,19 @@ async function processOrders(){
  ordersresult.innerHTML='';
  try{
  const book=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:true});
- const sheets=book.SheetNames.map((name,index)=>({name,index,bakery:/^(пекарня|выпечка|хлебобулочные изделия)$/.test(orderSectionName(name))}))
-  .filter(s=>s.index===0||s.bakery)
+ const sheets=book.SheetNames.map((name,index)=>({
+    name,index,
+    bakery:/^(пекарня|выпечка|хлебобулочные изделия)$/.test(orderSectionName(name)),
+    confectionery:/^(?:кондитерские изделия|кондитерский цех|кондитерка|десерты|пирожные|торты|чизкейки)$/.test(orderSectionName(name))
+  }))
+  .filter(s=>s.index===0||s.bakery||s.confectionery)
   .map(s=>{
    const sheet=book.Sheets[s.name];
    const range=sheet['!ref']?{s:{r:0,c:0},e:XLSX.utils.decode_range(sheet['!ref']).e}:undefined;
    return {...s,merges:sheet['!merges']||[],rows:XLSX.utils.sheet_to_json(sheet,{header:1,defval:null,raw:true,blankrows:true,range})};
   });
  const fallbackDate=orderDateFromFilename(f.name);
- const {main,conf,points,skippedBakerySheet,unknownPoints}=collectCustomerOrderRows(sheets,fallbackDate);
+ const {main,conf,points,skippedBakerySheet,skippedConfectionerySheet,unknownPoints}=collectCustomerOrderRows(sheets,fallbackDate);
  preparedOrders=[];
  const add=(kind,point,rows,suffix,detail='')=>{
   if(!rows.length)return;
@@ -325,12 +332,24 @@ async function processOrders(){
   preparedOrders.push({title:kind+' · '+point.name+(detail?' · '+detail:''),filename,rows});
  };
  for(const point of points)add('Основной',point,main[point.key]||[],'основной');
+ const newlyUnclassified=[];
  for(const point of points){
   const items=conf[point.key]||[];
   if(point.basePoint==='Просвещение 80'){
-   add('Кондитерский',point,items.filter(x=>normOrderText(x.name).includes('кулинария')),'кондитерский','Кулинария');
-   add('Кондитерский',point,items.filter(x=>normOrderText(x.name).includes('ресторан')||['торт морковный ланч','торт медовик ланч','три шоколада ланч'].includes(normOrderText(x.name))),'кондитерский','Ресторан');
+   const kitchen=items.filter(x=>normOrderText(x.name).includes('кулинария'));
+   const restaurant=items.filter(x=>normOrderText(x.name).includes('ресторан')||
+    ['торт морковный ланч','торт медовик ланч','три шоколада ланч'].includes(normOrderText(x.name)));
+   // Previously any new dessert without "Кулинария"/"Ресторан" vanished.
+   // Preserve the established routing and export every unclassified item separately.
+   const routed=new Set([...kitchen,...restaurant]);
+   const other=items.filter(x=>!routed.has(x));
+   add('Кондитерский',point,kitchen,'кондитерский','Кулинария');
+   add('Кондитерский',point,restaurant,'кондитерский','Ресторан');
+   add('Кондитерский',point,other,'кондитерский','Без подразделения');
+   for(const item of other)newlyUnclassified.push(point.name+': '+item.name);
   }else add('Кондитерский',point,items,'кондитерский');
  }
- ordersstatus.textContent='Точки по столбцам Excel: '+points.map(p=>p.name+' ('+((main[p.key]||[]).length+(conf[p.key]||[]).length)+' поз.)').join('; ')+'. Япония, роллы и соевый соус исключены. Выпечка входит в основные заказы, кондитерка — отдельно.'+(unknownPoints.length?' Не найдены названия точек для: '+unknownPoints.join(', ')+'. Эти заказы оставлены отдельными файлами по столбцам.':'')+(skippedBakerySheet?' Не найдены столбцы заказов на листе выпечки.':'');
+ ordersstatus.textContent='Точки по столбцам Excel: '+points.map(p=>p.name+' ('+((main[p.key]||[]).length+(conf[p.key]||[]).length)+' поз.)').join('; ')+'. Япония, роллы и соевый соус исключены. Выпечка входит в основные заказы, кондитерка — отдельно.'+(unknownPoints.length?' Не найдены названия точек для: '+unknownPoints.join(', ')+'. Эти заказы оставлены отдельными файлами по столбцам.':'')+(skippedBakerySheet?' Не найдены столбцы заказов на листе выпечки.':'')
+ +(skippedConfectionerySheet?' Не найдены столбцы заказов на листе кондитерского цеха.':'')
+ +(newlyUnclassified.length?' Новые кондитерские позиции без пометки «Кулинария»/«Ресторан» вынесены в отдельный файл «Без подразделения»: '+[...new Set(newlyUnclassified)].join('; ')+'.':'');
  ordersresult.innerHTML='<button id="ordersdownloadall" class="primary" onclick="downloadAllPreparedOrders()">Скачать все одним разом (ZIP)</button><div class="orderlist">'+preparedOrders.map((x,i)=>'<div class="orgrow"><span><b>'+esc(x.title)+'</b><small>'+x.rows.length+' поз. · '+x.rows.reduce((s,r)=>s+(Number(r.qty)||0)*(Number(r.price)||0),0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽</small></span><button class="orderdownload" onclick="downloadPreparedOrder('+i+')">Скачать XLSX</button></div>').join('')+'</div>'}catch(e){console.error(e);ordersstatus.textContent='Ошибка: '+(e.message||e)}finally{ordersbtn.disabled=false}}
