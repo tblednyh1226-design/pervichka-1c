@@ -208,6 +208,7 @@ function orderSection(row){
  const cells=row.slice(0,2).map(v=>String(v??'').trim());
  for(const cell of cells){
   const s=orderSectionName(cell);
+  if(s==='весовые кондитерские изделия')return 'confectionery-weight';
   if(s==='пекарня'||s==='выпечка'||s==='хлебобулочные изделия')return 'bakery';
   if(s==='кулинария япония'||s==='япония')return 'japan';
   if(/(?:кондитерск|десерт|пирожн|торт|чизкейк)/u.test(s) &&
@@ -259,12 +260,17 @@ function collectCustomerOrderRows(sheets,fallbackDate){
   return point;
  }
  for(const [si,sheet] of sheets.entries()){
-  let section=sheet.bakery?'bakery':sheet.confectionery?'confectionery':'main';
-  let confectioneryPart=section==='confectionery'?'Кулинария':null;
+  let section=sheet.weightedConfectionery?'confectionery-weight':sheet.bakery?'bakery':sheet.confectionery?'confectionery':'main';
+  let confectioneryPart=section==='confectionery-weight'?'Весовые':section==='confectionery'?'Кулинария':null;
   let cols=new Map();
   for(const [ri,row] of sheet.rows.entries()){
    if(!Array.isArray(row))continue;
-   const header=readOrderHeader(sheet.rows,ri,sheet.merges||[]);
+   const weightedHeading=orderSection(row)==='confectionery-weight';
+   // The weighted section can repeat all point headers on its own title row.
+   // Read those headers as a product header without treating the title as a product.
+   const headerRows=weightedHeading?sheet.rows.map((r,i)=>i===ri?['', 'Наименование', ...r.slice(2)]:r):sheet.rows;
+   const header=readOrderHeader(headerRows,ri,sheet.merges||[]);
+   if(weightedHeading){section='confectionery-weight';confectioneryPart='Весовые';}
    if(header.size){
     cols=new Map([...header].map(([col,meta])=>{
      const previous=cols.get(col);
@@ -274,7 +280,7 @@ function collectCustomerOrderRows(sheets,fallbackDate){
     sawColumns=true;
     continue;
    }
-   if(normOrderText(row[0])==='элемент номенклатуры')continue;
+   if(weightedHeading||normOrderText(row[0])==='элемент номенклатуры')continue;
    const hasQty=[...cols.keys()].some(col=>Number.isFinite(orderNumber(row[col]))&&orderNumber(row[col])!==0);
    const tag=!hasQty?orderSection(row):null;
    if(tag){
@@ -282,8 +288,10 @@ function collectCustomerOrderRows(sheets,fallbackDate){
     if(tag!=='confectionery')confectioneryPart=null;
     section=tag;continue;
    }
-   if(section==='japan'||!hasQty)continue;
+   if(section==='japan')continue;
    const name=typeof row[1]==='string'?row[1].trim():'';
+   if(section==='confectionery'&&confectioneryPartFromProduct(name)==='Ресторан')confectioneryPart='Ресторан';
+   if(!hasQty)continue;
    if(!name||isExcludedOrderRoll(name)||isExcludedOrderSoySauce(name))continue;
    if(section==='confectionery'){
     // The line is immediately before the first "Ресторан" product.
@@ -295,13 +303,13 @@ function collectCustomerOrderRows(sheets,fallbackDate){
     const qty=orderNumber(row[col]);
     if(!Number.isFinite(qty)||qty===0)continue;
     const price=Number(row[2]),key=point.key;
-    const item={name,qty,unit:row[3]??'',price:Number.isFinite(price)?price:'',date:fallbackDate,buyer:buyer.replace(/Гаюнова/gi,'Горюнова'),supplier:String(row[6]??'').trim(),point:point.name,confectioneryPart:section==='confectionery'?confectioneryPart:null};
+    const item={name,qty,unit:row[3]??'',price:Number.isFinite(price)?price:'',date:fallbackDate,buyer:buyer.replace(/Гаюнова/gi,'Горюнова'),supplier:String(row[6]??'').trim(),point:point.name,confectioneryPart:section==='confectionery-weight'?'Весовые':section==='confectionery'?confectioneryPart:null};
     if(section==='bakery'){
      const sig=JSON.stringify([key,normOrderText(name),qty,normOrderText(item.unit),item.price]);
      if(si===0)bakeryFromMain.add(sig);
      else if(bakeryFromMain.has(sig))continue;
     }
-    const orders=section==='confectionery'?conf:main;
+    const orders=section==='confectionery'||section==='confectionery-weight'?conf:main;
     (orders[key]??=[]).push(item);
    }
   }
@@ -322,6 +330,10 @@ function collectCustomerOrderRows(sheets,fallbackDate){
  }
  return {main,conf,points:used,skippedBakerySheet,skippedConfectionerySheet,unknownPoints:used.filter(p=>!p.basePoint).map(p=>p.name)};
 }
+function confectioneryOrderGroups(point,items){
+ if(point.basePoint==='Просвещение 80')return ['Кулинария','Ресторан','Весовые'].map(detail=>({detail,rows:items.filter(x=>x.confectioneryPart===detail)}));
+ return [{detail:'',rows:items}];
+}
 function buildOrderBook(rows){const aoa=rows.map(r=>[r.name,'',r.qty,r.unit,r.price,r.date]);const ws=XLSX.utils.aoa_to_sheet(aoa,{cellDates:true});ws['!cols']=[{wch:48},{wch:15},{wch:12},{wch:14},{wch:12},{wch:14}];for(let r=0;r<aoa.length;r++){const a=ws[XLSX.utils.encode_cell({r,c:5})];if(a)a.z='dd.mm.yyyy'}const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Заказ');return wb}
 function downloadPreparedOrder(i){const x=preparedOrders[i];XLSX.writeFile(buildOrderBook(x.rows),x.filename,{compression:true})}
 async function downloadAllPreparedOrders(){if(!preparedOrders.length)return;const btn=document.getElementById('ordersdownloadall');if(btn)btn.disabled=true;try{if(typeof JSZip==='undefined')throw new Error('Не загрузился модуль ZIP. Обновите страницу и повторите.');const zip=new JSZip();for(const x of preparedOrders){const data=XLSX.write(buildOrderBook(x.rows),{bookType:'xlsx',type:'array',compression:true});zip.file(x.filename,data)}const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='Заказы_'+(preparedOrders[0].filename.match(/^\d{2}\.\d{2}\.\d{4}/)||['все'])[0]+'.zip';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}catch(e){ordersstatus.textContent='Ошибка скачивания архива: '+(e.message||e)}finally{if(btn)btn.disabled=false}}
@@ -336,9 +348,10 @@ async function processOrders(){
  const sheets=book.SheetNames.map((name,index)=>({
     name,index,
     bakery:/^(пекарня|выпечка|хлебобулочные изделия)$/.test(orderSectionName(name)),
-    confectionery:/^(?:кондитерские изделия|кондитерский цех|кондитерка|десерты|пирожные|торты|чизкейки)$/.test(orderSectionName(name))
+    confectionery:/^(?:кондитерские изделия|кондитерский цех|кондитерка|десерты|пирожные|торты|чизкейки)$/.test(orderSectionName(name)),
+    weightedConfectionery:orderSectionName(name)==='весовые кондитерские изделия'
   }))
-  .filter(s=>s.index===0||s.bakery||s.confectionery)
+  .filter(s=>s.index===0||s.bakery||s.confectionery||s.weightedConfectionery)
   .map(s=>{
    const sheet=book.Sheets[s.name];
    const range=sheet['!ref']?{s:{r:0,c:0},e:XLSX.utils.decode_range(sheet['!ref']).e}:undefined;
@@ -355,16 +368,9 @@ async function processOrders(){
  for(const point of points)add('Основной',point,main[point.key]||[],'основной');
  for(const point of points){
   const items=conf[point.key]||[];
-  if(point.basePoint==='Просвещение 80'){
-   // Route by the two consecutive blocks in the original Excel, not by
-   // suffixes in each product name. New rows inherit their block.
-   const culinary=items.filter(x=>x.confectioneryPart==='Кулинария');
-   const restaurant=items.filter(x=>x.confectioneryPart==='Ресторан');
-   add('Кондитерский',point,culinary,'кондитерский','Кулинария');
-   add('Кондитерский',point,restaurant,'кондитерский','Ресторан');
-  }else add('Кондитерский',point,items,'кондитерский');
+  for(const group of confectioneryOrderGroups(point,items))add('Кондитерский',point,group.rows,'кондитерский',group.detail);
  }
  ordersstatus.textContent='Точки по столбцам Excel: '+points.map(p=>p.name+' ('+((main[p.key]||[]).length+(conf[p.key]||[]).length)+' поз.)').join('; ')+'. Япония, роллы и соевый соус исключены. Выпечка входит в основные заказы, кондитерка — отдельно.'+(unknownPoints.length?' Не найдены названия точек для: '+unknownPoints.join(', ')+'. Эти заказы оставлены отдельными файлами по столбцам.':'')+(skippedBakerySheet?' Не найдены столбцы заказов на листе выпечки.':'')
  +(skippedConfectionerySheet?' Не найдены столбцы заказов на листе кондитерского цеха.':'')
- +' Для Просвещения 80 кондитерские позиции делятся на Кулинарию и Ресторан по двум последовательным блокам исходного Excel.';
+ +' Весовые изделия входят в кондитерский заказ каждой точки; для Просвещения 80 (Лето) кондитерка разделена на Кулинарию, Ресторан и Весовые.';
  ordersresult.innerHTML='<button id="ordersdownloadall" class="primary" onclick="downloadAllPreparedOrders()">Скачать все одним разом (ZIP)</button><div class="orderlist">'+preparedOrders.map((x,i)=>'<div class="orgrow"><span><b>'+esc(x.title)+'</b><small>'+x.rows.length+' поз. · '+x.rows.reduce((s,r)=>s+(Number(r.qty)||0)*(Number(r.price)||0),0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽</small></span><button class="orderdownload" onclick="downloadPreparedOrder('+i+')">Скачать XLSX</button></div>').join('')+'</div>'}catch(e){console.error(e);ordersstatus.textContent='Ошибка: '+(e.message||e)}finally{ordersbtn.disabled=false}}
