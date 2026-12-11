@@ -109,6 +109,6 @@ assert.match(bridge,/const ws=morningSheetOnDemand\(book,sheet\)/);
   ctx.morningSaveLocalWorkbook=async()=>{throw Error('storage is full')};
   const file={name:'plan.xlsx',lastModified:Date.parse('2026-12-01'),arrayBuffer:async()=>new ArrayBuffer(4)};
   await ctx.morningLoadManualBlob(file);
-  assert.match(elements.get('morningManualFileStatus').textContent,/Файл выбран/);
+  assert.match(elements.get('morningManualFileStatus').textContent,/Файл загружен/);
   console.log('Production date selection: all regression tests passed');
 })().catch(err=>{console.error(err);process.exitCode=1});
