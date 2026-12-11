@@ -56,9 +56,15 @@ const fetch=async (_url,options)=>{
  return {ok:true,status:200,headers:{get:()=> 'application/json'},
   text:async()=>JSON.stringify({ok:true,catalog,stores})};
 };
-const planGuestFetch=async action=>{
- if(action!=='iiko_map_list')throw Error('Unexpected non-read action '+action);
- network.mappings++;return {mappings:mapping};
+const planGuestFetch=async (action,payload)=>{
+ if(action==='iiko_map_list'){network.mappings++;return {mappings:mapping}}
+ if(action==='iiko_map_save'){
+  if(!payload?.source_key||!payload?.target_id)throw Error('Invalid mapping save');
+  mapping.push(payload);
+  network.mappingSaves=(network.mappingSaves||0)+1;
+  return {ok:true};
+ }
+ throw Error('Unexpected action '+action);
 };
 const ctx=vm.createContext({
  document:doc,console,Date,Intl,setTimeout,clearTimeout,AbortController,
@@ -92,7 +98,32 @@ const ready=()=>docs.map((d,i)=>!ctx.transferDisabledReason(d,i,ctx.transferLock
  assert.match(nodes.get('transferBlocker-3').textContent,/Не готовы позиции/);
  assert.equal(nodes.get('transferSend-3').disabled,true);
  assert.equal(nodes.get('transferSend-0').disabled,false);
+ // Recreate the UI operation "Подтвердить и запомнить": the confirmed
+ // mapping must activate ONLY the affected document, without reconnecting.
+ await ctx.iikoDraftSaveMapping('Новое неизвестное блюдо',catalog[3]);
+ ctx.transferRender();
+ assert.deepEqual(ready(),[true,true,true,true,true]);
+ assert.equal(nodes.get('transferSend-3').disabled,false);
+ assert.equal(network.mappingSaves,1);
  docs[3].items[0].name=names[3];
+ ctx.transferRender();
+
+ // Two flavours mapped to one SKU are summed, preserving quantity.
+ const originalItems=docs[0].items;
+ docs[0].items=[
+  {name:names[0]+' (соус А)',quantity:3,weight:'100гр'},
+  {name:names[0]+' (соус Б)',quantity:4,weight:'100гр'}
+ ];
+ const combined=ctx.transferUploadLines(docs[0],0);
+ assert.equal(combined.errors.length,0);
+ assert.equal(combined.items.length,1);
+ assert.equal(combined.items[0].amount,7);
+ assert.equal(combined.merged,1);
+ docs[0].items[1].weight='300гр';
+ const invalid=ctx.transferUploadLines(docs[0],0);
+ assert.match(invalid.errors.join('; '),/Разный вес/);
+ assert.equal(nodes.get('transferSend-3').disabled,false);
+ docs[0].items=originalItems;
  ctx.transferRender();
 
  // If the final full mapped render raises an error, never leave busy=true.
