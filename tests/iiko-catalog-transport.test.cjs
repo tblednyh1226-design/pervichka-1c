@@ -1,6 +1,7 @@
-// Read-only transport regression: the real customer browser reported that
-// Response.text() failed AFTER the server sent HTTP 200 / ~39.8 kB JSON.
-// Confirm XHR recovers small pages. Uploads must NEVER retry/fallback.
+// Read-only transport regression: the customer browser spent 20-25 seconds
+// between paged fetch Response.text() reads despite 1-2 second server replies.
+// Prefer a single XMLHttpRequest and use small XHR pages only on failure.
+// Document upload must NEVER use a fallback or automatically repeat.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
@@ -8,7 +9,7 @@ const source=fs.readFileSync('production-iiko-live.js','utf8');
 const uuid=i=>String(i).padStart(8,'0')+'-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const catalog=Array.from({length:137},(_,i)=>({id:uuid(100+i),name:'Блюдо '+i,type:'DISH',article:String(i)}));
 const stores=[{id:uuid(50),name:'Бухара кухня'},{id:uuid(51),name:'Правда кухня'}];
-let reads=0,altReads=0,writes=0,uploadXHR=0,mode='unreadable';
+let reads=0,altReads=0,writes=0,uploadXHR=0,mode='full';
 const reply=body=>({
  ok:true,stores:Number(body.offset)===0?stores:[],
  catalog:catalog.slice(Number(body.offset),Number(body.offset)+Number(body.limit)),
@@ -23,12 +24,7 @@ const fetch=async (_url,request)=>{
  assert.equal(body.action,'catalog_page');
  reads++;
  return {status:200,ok:true,headers:{get:()=> 'application/json'},
-  text:async()=>{
-    if(mode==='unreadable')throw Error('Failed to fetch response body');
-    if(mode==='incomplete'&&body.offset>0)
-      return JSON.stringify({...reply(body),catalog:[],total:137});
-    return JSON.stringify({...reply(body),ok:true})
-  }
+  text:async()=>{throw Error('fetch Response.text() failed')}
  };
 };
 class FakeXHR{
@@ -38,10 +34,21 @@ class FakeXHR{
  send(raw){
    const body=JSON.parse(raw);
    if(body.action==='upload'){uploadXHR++;throw Error('Upload fallback prohibited')}
-   assert.equal(body.action,'catalog_page');
    altReads++;
+   if(body.action==='catalog'){
+     if(mode==='full'){
+       this.status=200;
+       this.responseText=JSON.stringify({ok:true,catalog,stores,count:catalog.length});
+       queueMicrotask(()=>this.onload());
+     }else{
+       queueMicrotask(()=>this.onerror());
+     }
+     return;
+   }
+   assert.equal(body.action,'catalog_page');
    this.status=200;
-   this.responseText=JSON.stringify({...reply(body),ok:true});
+   this.responseText=JSON.stringify({...reply(body),
+     catalog:mode==='incomplete'&&body.offset>0?[]:reply(body).catalog});
    queueMicrotask(()=>this.onload());
  }
 }
@@ -52,12 +59,17 @@ const ctx=vm.createContext({
 });
 vm.runInContext(source,ctx,{filename:'production-iiko-live.js'});
 (async()=>{
- const result=await ctx.iikoLiveGetCatalog();
- assert.equal(result.catalog.length,137);
- assert.equal(result.stores.length,2);
- assert.equal(reads,2,'137 products require two paged reads');
- assert.equal(altReads,2,'XHR must recover HTTP 200 body-read errors');
+ const full=await ctx.iikoLiveGetCatalog();
+ assert.equal(full.catalog.length,137);
+ assert.equal(full.stores.length,2);
+ assert.equal(altReads,1,'Full catalogue should require one fast XHR');
+ assert.equal(reads,0,'No slow fetch body reads for successful full XHR');
  assert.equal(writes,0,'Catalogue must not write iiko documents');
+ mode='paged';
+ const paged=await ctx.iikoLiveGetCatalog();
+ assert.equal(paged.catalog.length,137);
+ assert.equal(altReads,4,'Failed full XHR + two 120-item pages, total four requests');
+ assert.equal(reads,0,'Paged fallback should still use XHR first');
  // A document POST with unreadable body must never fall back to another POST.
  await assert.rejects(()=>ctx.iikoLiveCall('upload',{document:{status:'NEW'}}),
   /Результат отправки в iiko не подтверждён/);
@@ -66,5 +78,5 @@ vm.runInContext(source,ctx,{filename:'production-iiko-live.js'});
  mode='incomplete';
  await assert.rejects(()=>ctx.iikoLiveGetCatalog(),/пустую часть справочника/);
  assert.equal(uploadXHR,0);
- console.log('iiko catalogue transport: paged XHR fallback, completeness check and no upload retry passed');
+ console.log('iiko catalogue transport: one-XHR fast path, paged XHR fallback, completeness check and no upload retry passed');
 })().catch(err=>{console.error(err);process.exitCode=1});
