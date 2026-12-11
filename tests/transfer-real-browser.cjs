@@ -1,0 +1,105 @@
+/* Actual Chromium regression: run the ORIGINAL HTML and scripts. Browser network
+ * is mocked for read-only catalogue/mappings. No real iiko document POST occurs.
+ * Requires: npm install --no-save playwright-core
+ * Start: python3 -m http.server 8765 --bind 127.0.0.1
+ */
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {chromium}=require('playwright-core');
+const DEVICE='2d163bac-61f8-43df-b975-cf527e41b188';
+const token='a'.repeat(32);
+const uuid=n=>String(n).padStart(8,'0')+'-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const items=['Котлета куриная','Блинчик с творогом','Борщ','Булочка для бургера','Салат овощной'];
+const sources=['Правда кухня','Бухара кухня','Бухара кухня','Бухара кухня','Бухара кухня'];
+const targets=['Бухара кухня','Бухара раздача','ЭТМ','Модуль','Рэдмонд'];
+const catalog=items.map((name,i)=>({name,id:uuid(20+i),article:'SKU'+i,type:'DISH'}));
+const names=['Правда кухня','Бухара кухня','Бухара раздача','ЭТМ','Модуль','Редмонд'];
+const stores=names.map((name,i)=>({name,id:uuid(50+i)}));
+const mapping=items.map((name,i)=>({
+ source_key:name.toLowerCase(),target_name:name,target_id:uuid(20+i),target_article:'SKU'+i
+}));
+const docs=items.map((name,i)=>({date:'12.12Сб',source:sources[i],target:targets[i],
+ items:[{name,quantity:i+5,weight:'100гр'}]}));
+const errs=[],calls=[];
+const browser=await chromium.launch({
+ executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',
+ args:['--no-sandbox','--disable-dev-shm-usage'],headless:true
+});
+try{
+ const page=await browser.newPage({viewport:{width:1366,height:900}});
+ page.on('pageerror',e=>errs.push(String(e.message)));
+ page.on('console',m=>{if(m.type()==='error')errs.push(m.text())});
+ await page.addInitScript(([device,secret])=>{
+   localStorage.setItem('pomogator_guest_device_id',device);
+   localStorage.setItem('pomogator_guest_browser_token',secret);
+ },[DEVICE,token]);
+ await page.route(/\/functions\/v1\//, async route=>{
+   const request=route.request(),url=request.url();
+   let data={};try{data=JSON.parse(request.postData()||'{}')}catch{}
+   calls.push({path:new URL(url).pathname,action:data.action||'',method:request.method()});
+   let output;
+   if(/\/plan-bridge-guest$|\/stolovaya-main-plan-relay$/.test(url)){
+     if(data.action==='device_status')output={ok:true,device:{id:DEVICE,last_seen_at:'2026-11-11T19:29:06.721Z'}};
+     else if(data.action==='iiko_map_list')output={ok:true,mappings:mapping};
+     else output={ok:false,error:'Non-read action prohibited'};
+   }else if(/\/stolovaya-iiko-pomogator-drafts$/.test(url)&&data.action==='catalog'){
+     output={ok:true,catalog,stores};
+   }else{
+     output={ok:false,error:'Unexpected operation, writes prohibited'};
+   }
+   await route.fulfill({status:output.ok?200:400,
+     headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Content-Type':'application/json'},
+     body:JSON.stringify(output)});
+ });
+ await page.goto('http://127.0.0.1:8765/index.html',{waitUntil:'domcontentloaded',timeout:60000});
+ await page.waitForFunction(()=>typeof transferRender==='function'&&typeof iikoLiveConnect==='function',{timeout:20000});
+ // Inject five documents into the REAL page state, then exercise the REAL
+ // rendering and fetching functions. Chrome owns the DOM and timers.
+ await page.evaluate(docs=>{
+   productionDocuments=docs;
+   productionFileName='fixture.xlsx';
+   productionSheetName='12.12Сб';
+   document.getElementById('prodDocDate').value='2026-12-12';
+   document.getElementById('prodresult').hidden=false;
+   transferRender();
+ },docs);
+ await page.waitForFunction(()=>transferLive.connected===true&&
+   transferLive.busy===false&&iikoDraftState.mappingLoaded===true,
+   null,{timeout:35000});
+ const state=await page.evaluate(()=>({
+   ready:productionDocuments.map((doc,i)=>
+     !transferDisabledReason(doc,i,transferLockKey(doc,i))),
+   disabled:productionDocuments.map((_,i)=>
+     document.getElementById('transferSend-'+i)?.disabled),
+   blockers:productionDocuments.map((_,i)=>
+     document.getElementById('transferBlocker-'+i)?.textContent),
+   summary:document.getElementById('transferReadinessSummary')?.textContent,
+   mappingCount:iikoDraftState.mappings.size,
+   catalogCount:iikoDraftState.catalogCount,
+   connected:transferLive.connected,
+   mainDevice:iikoDraftState.mappingDevice,
+   htmlErrors:document.getElementById('prodLiveStatus')?.textContent
+ }));
+ assert.equal(state.connected,true);
+ assert.equal(state.mappingCount,5);
+ assert.deepEqual(state.ready,[true,true,true,true,true],'Every transfer must become ready');
+ assert.deepEqual(state.disabled,[false,false,false,false,false],'Real buttons must be enabled');
+ assert.match(state.summary,/Готово к отправке: 5 из 5/);
+ assert.equal(calls.filter(x=>x.action==='upload_transfer').length,0);
+ assert.equal(calls.filter(x=>x.action==='catalog').length,1);
+ assert.ok(calls.filter(x=>x.action==='iiko_map_list').length>=1);
+ // A failed catalogue fetch must NEVER leave stale "loading" indefinitely.
+ await page.evaluate(()=>{
+   transferLive.connected=false;transferLive.busy=false;
+   transferLive.lastConnectionError='Нет связи с сервером iiko';
+   transferLive.autoConnectKey=planGuestStored().deviceId+':'+transferSignature();
+   transferRender();
+ });
+ const unavailable=await page.evaluate(()=>document.getElementById('transferBlocker-0')?.textContent);
+ assert.match(unavailable,/Нет связи с сервером iiko/);
+ console.log('REAL BROWSER CHECK PASSED',JSON.stringify({state,calls:calls.length,unavailable,errors:errs.slice(0,5)}));
+}catch(err){
+ console.error('REAL BROWSER CHECK FAILED',String(err),JSON.stringify({errors:errs.slice(0,15),requests:calls.slice(0,40)}));
+ throw err;
+}finally{await browser.close()}
