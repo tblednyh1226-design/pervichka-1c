@@ -75,5 +75,21 @@ assert.match(nodes.get('transferBlocker-0').textContent,/дату докумен
  ctx.transferRefreshSendButtons();
  assert.equal(nodes.get('transferSend-0').disabled,true,'Never resubmit confirmed transfer');
  assert.equal(uploadCalls,0);
+ // A failed catalogue fetch must NOT re-run on every table refresh, otherwise
+ // all controls remain in the "loading" state and the page loops indefinitely.
+ live.connected=false;
+ live.busy=false;
+ live.lastConnectionError='Сервер временно недоступен';
+ live.autoConnectKey='';
+ let connectAttempts=0;
+ ctx.transferConnect=(automatic)=>{connectAttempts++;assert.equal(automatic,true)};
+ ctx.transferEnsureCatalog();
+ ctx.transferEnsureCatalog();
+ ctx.transferEnsureCatalog();
+ assert.equal(connectAttempts,1,'One automatic attempt per loaded file, not one per render');
+ assert.match(ctx.transferDisabledReason(docs[0],0,key),/уже отправлено/);
+ db.delete(key);
+ assert.match(ctx.transferDisabledReason(docs[0],0,key),/Сервер временно недоступен/);
+ assert.equal(uploadCalls,0);
  console.log('Transfer-send readiness: all tests passed; no iiko documents were sent');
 })().catch(err=>{console.error(err);process.exitCode=1});
