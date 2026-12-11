@@ -32,6 +32,7 @@ jobs:
           node tests/manual-excel-upload.test.cjs
           node tests/iiko-mapping-reload.test.cjs
           node tests/transfer-send-readiness.test.cjs
+          node tests/transfer-catalog-lifecycle.test.cjs
       - uses: actions/configure-pages@v5
         with:
           enablement: true
