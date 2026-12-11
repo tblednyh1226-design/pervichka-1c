@@ -184,8 +184,9 @@ async function planGuestCheckConnection(requireOnline=false){
  const lastMillis=last?Date.parse(last):NaN;
  const online=Number.isFinite(lastMillis)&&Date.now()-lastMillis<180000&&Date.now()-lastMillis>-60000;
  if(requireOnline&&!online){
-   if(!last)throw Error('Браузер подключён к старой регистрации MAIN, которая ни разу не выходила на связь. Подключите действующий код MAIN во вкладке «Акт приготовления».');
-   throw Error('Этот MAIN сейчас не отвечает. Проверьте агент на основном компьютере. Если он работает — браузер, возможно, подключён к старому MAIN. Переподключите действующий код.');
+   if(!last)throw Error('Сохранённая привязка принята сервером, но этот MAIN ещё ни разу не выходил на связь. Проверьте агент на основном компьютере через CHECK_MAIN_NO_LOGIN.cmd. Обновляйте код только при подтверждённой новой регистрации.');
+   const seen=new Date(lastMillis).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',hour12:false});
+   throw Error('MAIN не на связи. Последнее подключение: '+seen+' МСК. Сервер принимает сохранённый код; сначала проверьте агент через CHECK_MAIN_NO_LOGIN.cmd или UPDATE_MAIN_NO_LOGIN.cmd на компьютере MAIN. Не меняйте код до проверки агента.');
  }
  return {online,last,device:response?.device||null};
 }
@@ -372,8 +373,8 @@ async function planBridgeDeviceStatus() {
  try{
    const result=await planGuestCheckConnection(false);
    const message=result.online?'MAIN на связи через '+(planGuestPreferredRoute==='relay'?'резервный':'основной')+' сервер. Файл можно получить.':
-     !result.last?'Это подключение MAIN ни разу не выходило на связь. Возможно, сохранён старый код. Введите действующий код MAIN и переподключитесь.':
-     'MAIN по сохранённому коду сейчас не отвечает. Если агент MAIN работает, обновите код подключения.';
+     !result.last?'Сервер принимает сохранённый код, но этот MAIN ещё ни разу не выходил на связь. Проверьте агент на компьютере MAIN через CHECK_MAIN_NO_LOGIN.cmd.':
+     'Сервер принимает код, но агент MAIN не выходит на связь. Последний сигнал: '+new Date(result.last).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',hour12:false})+' МСК. Проверьте или перезапустите агент на компьютере MAIN. Код пока не обновляйте.';
    if(el)el.textContent=message;
    return result;
  }catch(e){
