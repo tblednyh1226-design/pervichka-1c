@@ -295,7 +295,7 @@ async function iikoLiveGetCatalog(){
   // Bound the entire read-only fallback. If the browser/network keeps
   // dropping responses, stop with an actionable error instead of spinning.
   const deadline=Date.now()+45000;
-  const limit=24,maximum=20000,stores=[];
+  const limit=120,maximum=20000,stores=[];
   const products=[],ids=new Set();
   let total=null;
   for(let offset=0;offset<maximum;offset+=limit){
