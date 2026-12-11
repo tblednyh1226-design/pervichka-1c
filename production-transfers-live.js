@@ -548,7 +548,7 @@ async function transferConnect(isAutomatic=false){
  const button=document.getElementById('prodConnectIikoBtn');
  if(button)button.disabled=true;
  transferStatus('Проверяю справочник iiko и ранее сохранённые соответствия…');
- let failure=null;
+ let failure=null,renderFailed=false;
  try{
    if(typeof iikoLiveConnect!=='function'||typeof iikoDraftLoadMappings!=='function')
      throw Error('Общий модуль сопоставлений не загружен.');
@@ -601,6 +601,7 @@ async function transferConnect(isAutomatic=false){
      try{
        transferRender();
      }catch(error){
+       renderFailed=true;
        console.error('TRANSFER_FINAL_RENDER_FAILED',error);
        transferStatus('Ошибка обновления документов после проверки iiko: '+
          String(error?.message||error)+
@@ -614,7 +615,7 @@ async function transferConnect(isAutomatic=false){
    }else{
      try{transferRefreshSendButtons()}catch(error){console.warn('TRANSFER_REFRESH_FAILED',error)}
    }
-   if(!failure&&transferLive.connected){
+   if(!failure&&!renderFailed&&transferLive.connected){
      const n=typeof productionDocuments!=='undefined'?productionDocuments.length:0;
      const ready=(typeof productionDocuments!=='undefined'?
        productionDocuments.filter((doc,i)=>
