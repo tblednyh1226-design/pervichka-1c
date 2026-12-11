@@ -200,12 +200,32 @@ try{
  assert.equal(errorState.connected,false);
  assert.ok(errorState.disabled.every(Boolean),'No send allowed with unverified catalogue');
  assert.match(errorState.message,/Не удалось|не завершена|Ошибка/);
+ const cookingFailure=await page.evaluate(()=>({
+   summary:document.getElementById('morningMatchingSummary')?.textContent,
+   retryVisible:!document.getElementById('morningRetryCatalogBtn')?.hidden,
+   labels:[...document.querySelectorAll('[data-morning-match]')]
+     .map(node=>node.textContent)
+ }));
+ assert.match(cookingFailure.summary,/Справочник iiko не загрузился/,
+   'Cooking preview must show actual connection error, not endless pending');
+ assert.equal(cookingFailure.retryVisible,true,
+   'Cooking act must expose a read-only retry button');
+ assert.ok(cookingFailure.labels.some(v=>v.includes('Сохранено в MAIN')),
+   'Saved correspondences must remain visible during offline state');
+ assert.ok(cookingFailure.labels.some(v=>v.includes('справочник iiko недоступен')),
+   'New dishes must be explicitly unverified while offline');
  rejectAllCatalog=false;
  rejectRelayCatalog=false;
  rejectFullCatalog=false;
  await page.evaluate(()=>transferConnect(false));
  assert.equal(await page.evaluate(()=>transferLive.connected),true);
  assert.equal(await page.locator('#transferSend-0').isDisabled(),false);
+ const restored=await page.evaluate(()=>({
+   retryHidden:document.getElementById('morningRetryCatalogBtn')?.hidden,
+   summary:document.getElementById('morningMatchingSummary')?.textContent
+ }));
+ assert.equal(restored.retryHidden,true,'Recovery must hide retry control');
+ assert.match(restored.summary,/Проверено 3 из 3/);
  // Explicitly show a helpful warning when this browser is paired to a MAIN
  // registration without the previously saved correspondences.
  await page.evaluate(()=>{iikoDraftState.mappings=new Map();transferRender()});
