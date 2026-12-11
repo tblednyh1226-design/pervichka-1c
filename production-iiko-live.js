@@ -1,7 +1,7 @@
 /* Production draft upload to the existing, privately configured iikoServer.
    Each click sends ONE NEW unposted act. No automatic retries or document-number lookups. */
 const IIKO_LIVE_ENDPOINT='https://rgluzdxikpagugpmusbp.supabase.co/functions/v1/stolovaya-iiko-pomogator-drafts';
-const iikoLiveState={busy:false,pendingConnect:null,resolveConnect:null,stores:[],connected:false,mainDevice:'',receipts:[],submitted:new Set(),catalogIsSubset:false,catalogScopeKeys:new Set()};
+const iikoLiveState={busy:false,pendingConnect:null,resolveConnect:null,stores:[],connected:false,mainDevice:'',receipts:[],submitted:new Set(),catalogIsSubset:false,catalogScopeKeys:new Set(),lastCatalogError:''};
 function iikoLiveStatus(text,isError=false){
   const el=document.getElementById('iikoLiveStatus');
   if(el){el.textContent=text;el.style.color=isError?'#b42318':''}
@@ -360,6 +360,7 @@ async function iikoLiveConnect(){
   iikoLiveStatus('Подключаюсь к iikoServer, загружаю номенклатуру и склады…');
   try{
     const result=await iikoLiveGetCatalog();
+    iikoLiveState.lastCatalogError='';
     if(!result.catalog?.length||!result.stores?.length)throw Error('iiko не вернула номенклатуру или список складов');
     iikoLiveSetCatalog(result.catalog);
     iikoLiveState.stores=result.stores;
@@ -388,11 +389,13 @@ async function iikoLiveConnect(){
   }catch(e){
     iikoLiveState.connected=false;
     iikoLiveState.mainDevice='';
+    iikoLiveState.lastCatalogError=String(e?.message||e);
     if(typeof transferLive!=='undefined')transferLive.connected=false;
     iikoLiveStatus('Не удалось подключить iiko: '+(e.message||e),true);
   }finally{
     iikoLiveState.busy=false;
     if(btn)btn.disabled=false;
+    if(typeof morningRefreshMatchLabels==='function')morningRefreshMatchLabels();
     iikoLiveRefreshButtons();
     iikoLiveState.resolveConnect?.();
     iikoLiveState.resolveConnect=null;
