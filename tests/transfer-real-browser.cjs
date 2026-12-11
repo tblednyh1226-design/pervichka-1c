@@ -22,6 +22,7 @@ const mapping=items.map((name,i)=>({
 const docs=items.map((name,i)=>({date:'12.12Сб',source:sources[i],target:targets[i],
  items:[{name,quantity:i+5,weight:'100гр'}]}));
 const errs=[],calls=[];
+(async()=>{
 const browser=await chromium.launch({
  executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',
  args:['--no-sandbox','--disable-dev-shm-usage'],headless:true
@@ -103,3 +104,4 @@ try{
  console.error('REAL BROWSER CHECK FAILED',String(err),JSON.stringify({errors:errs.slice(0,15),requests:calls.slice(0,40)}));
  throw err;
 }finally{await browser.close()}
+})().catch(err=>{console.error(err);process.exitCode=1});
