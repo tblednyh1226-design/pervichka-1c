@@ -379,18 +379,53 @@ function morningAnalyze(book,date){
   ];
   return {sheet,date,header,columns,selected:chosen,bounds,documents,warnings,needsColumn:false};
 }
-// The same iiko product resolver is used for the cooking act and transfers.
-function morningMappedName(name){
- if(typeof iikoDraftState==='undefined'||!iikoDraftState.catalogCount||
-    !iikoDraftState.mappingLoaded||typeof iikoDraftResolveProduct!=='function')
-   return 'Ожидает сверки с iiko';
- const r=iikoDraftResolveProduct({name});
- return r.product?.name||'Требует сопоставления';
+// Preview status must not confuse a missing catalogue item with a lost
+// correspondence. Live send readiness is still validated separately.
+function morningMappedStatus(name){
+  const state=typeof iikoDraftState!=='undefined'?iikoDraftState:null;
+  const device=typeof planGuestStored==='function'?planGuestStored()?.deviceId:'';
+  const matchingDevice=Boolean(state?.mappingDevice===device&&device);
+  const key=typeof iikoDraftSourceKey==='function'?iikoDraftSourceKey(name):morningNorm(name);
+  const saved=matchingDevice?state?.mappings?.get(key):null;
+  if(!state?.mappingLoaded||!state?.catalogCount||
+     typeof iikoDraftResolveProduct!=='function'){
+    return saved?.target_name?
+      {label:'Сохранено в MAIN: '+saved.target_name+' (проверяется)',state:'saved'}:
+      {label:'Ожидает загрузки номенклатуры iiko',state:'pending'};
+  }
+  const found=iikoDraftResolveProduct({name});
+  if(found.product)return {label:found.product.name,state:'matched'};
+  if(saved?.target_name){
+    return {label:'Сохранено: '+saved.target_name+' — проверить в iiko',state:'saved'};
+  }
+  if(typeof iikoLiveState!=='undefined'&&iikoLiveState.catalogIsSubset&&
+     !iikoLiveState.catalogScopeKeys?.has(key)){
+    return {label:'Проверяю блюдо для выбранной даты',state:'pending'};
+  }
+  return {label:'Нет соответствия — выберите ниже',state:'missing'};
 }
+function morningMappedName(name){return morningMappedStatus(name).label}
 function morningRefreshMatchLabels(){
- document.querySelectorAll('[data-morning-match]').forEach(el=>{
-   el.textContent=morningMappedName(el.dataset.morningMatch);
- });
+  const nodes=[...document.querySelectorAll('[data-morning-match]')];
+  let matched=0,saved=0,pending=0,missing=0;
+  for(const el of nodes){
+    const value=morningMappedStatus(el.dataset.morningMatch);
+    el.textContent=value.label;
+    el.dataset.morningState=value.state;
+    if(value.state==='matched')matched++;
+    else if(value.state==='saved')saved++;
+    else if(value.state==='pending')pending++;
+    else missing++;
+  }
+  const summary=document.getElementById('morningMatchingSummary');
+  if(summary&&nodes.length){
+    const detail=['Проверено '+matched+' из '+nodes.length+' позиций'];
+    if(saved)detail.push(saved+' сохранено в MAIN, но ещё требует проверки актуального ID');
+    if(pending)detail.push(pending+' ожидает загрузки справочника');
+    if(missing)detail.push(missing+' без подтверждённого соответствия');
+    summary.textContent=detail.join(' · ')+
+      '. Это предварительный просмотр; для отправки сверка выполняется ниже.';
+  }
 }
 function morningPrintResult(){
   const area=document.getElementById('morningPreview');
@@ -409,8 +444,14 @@ function morningPrintResult(){
   const cards=r.documents.map(d=>{
     const sum=d.items.reduce((s,x)=>s+x.quantity,0);
     // Weight is kept in the source records for validation, but not displayed in the act preview.
-    const body=d.items.map(x=>'<tr><td>'+morningEscape(x.name)+'</td><td data-morning-match="'+morningEscape(x.name)+'">'+morningEscape(morningMappedName(x.name))+'</td><td>'+morningEscape(x.quantity)+'</td></tr>').join('');
-    return '<details open><summary><b>Акт приготовления · '+morningEscape(d.warehouse)+'</b> · '+d.items.length+' поз. · '+sum+' шт.</summary><div class="tablewrap"><table class="nomtable morning-acts-table"><thead><tr><th>Блюдо из плана</th><th>Номенклатура iiko</th><th>Количество</th></tr></thead><tbody>'+body+'</tbody></table></div></details>'
+    const body=d.items.map(x=>{
+      const match=morningMappedStatus(x.name);
+      return '<tr><td>'+morningEscape(x.name)+'</td>'+
+        '<td data-morning-match="'+morningEscape(x.name)+
+        '" data-morning-state="'+morningEscape(match.state)+'">'+
+        morningEscape(match.label)+'</td><td>'+morningEscape(x.quantity)+'</td></tr>';
+    }).join('');
+    return '<details open><summary><b>Акт приготовления · '+morningEscape(d.warehouse)+'</b> · '+d.items.length+' поз. · '+sum+' шт.</summary><div class="tablewrap"><table class="nomtable morning-acts-table"><thead><tr><th>Блюдо из плана</th><th>Номенклатура iiko (сверка)</th><th>Количество</th></tr></thead><tbody>'+body+'</tbody></table></div></details>'
   }).join('');
   const warnings=r.warnings.length?'<p style="color:#9d4b17"><b>Проверить:</b> '+r.warnings.map(morningEscape).join('; ')+'</p>':'';
   const slices=r.documents.flatMap(d=>d.items.filter(x=>x.conversionFactor===8));
@@ -418,7 +459,9 @@ function morningPrintResult(){
   const convertedPieces=slices.reduce((n,x)=>n+x.quantity,0);
   const conversionNote=slices.length?'<p><b>Большие пироги:</b> '+morningEscape(convertedPies)+
     ' пирогов × 8 = '+morningEscape(convertedPieces)+' кусков. В акты включены куски.</p>':'';
-  area.innerHTML='<p>Дата актов: <b>'+r.date.day+'.'+r.date.month+'.'+r.date.year+'</b>. Вкладка: <b>'+morningEscape(r.sheet)+'</b>. Источник количеств — iiko (столбец <b>'+morningEscape(r.selected.label)+'</b>).</p>'+warnings+conversionNote+cards;
+  area.innerHTML='<p>Дата актов: <b>'+r.date.day+'.'+r.date.month+'.'+r.date.year+'</b>. Вкладка: <b>'+morningEscape(r.sheet)+'</b>. Источник количеств — iiko (столбец <b>'+morningEscape(r.selected.label)+'</b>).</p>'+warnings+conversionNote+
+    '<p id="morningMatchingSummary" class="muted" role="status"></p>'+cards;
+  morningRefreshMatchLabels();
   status.textContent='Предпросмотр готов. Это НЕ документы iiko. Никаких перемещений, расходных и проведения.';
   if(typeof iikoDraftAutoCheck==='function')iikoDraftAutoCheck();
   if(typeof iikoLiveEnsureCatalog==='function')void iikoLiveEnsureCatalog();
