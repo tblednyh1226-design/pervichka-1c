@@ -406,11 +406,9 @@ function transferRender(){
  const totalQty=doc=>transferAllItems(doc).reduce((n,x)=>n+Number(x.quantity),0);
  const items=docs.map((doc,i)=>{
   const lock=transferLockKey(doc,i);
-  const isLocked=transferLive.locks.has(lock)||Boolean(localStorage.getItem(lock));
   const from=transferStore(i,'from'),to=transferStore(i,'to');
-  const sending=transferLive.sending.has(lock);
-  const disabled=!transferLive.connected||isLocked||transferLive.busy||sending||!from||!to||
-    from===to||Boolean(transferUploadLines(doc,i).errors.length);
+  const blocked=transferDisabledReason(doc,i,lock);
+  const disabled=Boolean(blocked);
   return '<article class="transfer-document" data-index="'+i+'">'+
    '<div class="transfer-summary-row">'+
     '<div><span class="transfer-label">Отправитель</span><strong>'+transferEscape(doc.source)+'</strong></div>'+
@@ -432,7 +430,9 @@ function transferRender(){
       '<p class="muted">Сумма появится после подключения достоверной себестоимости. Ноль не подставляется.</p>'+
    '</details>'+
    (transferUploadLines(doc,i).merged?'<p class="transfer-receipt">При выгрузке объединены строки одного товара iiko: '+transferUploadLines(doc,i).merged+'. Количество суммировано.</p>':'')+
-   (disabled?'<p class="transfer-receipt">Причина блокировки: '+transferEscape(transferDisabledReason(doc,i,lock))+'</p>':'')+
+   '<p class="transfer-receipt" id="transferBlocker-'+i+'" role="status">'+
+     (blocked?'Причина блокировки: '+transferEscape(blocked):'Готово к отправке. Проверьте склады и количества.')+
+   '</p>'+
    (transferLive.receipts.has(lock)?
      '<p class="transfer-receipt">'+
      (transferLive.receipts.get(lock).ok?
@@ -444,6 +444,7 @@ function transferRender(){
  }).join('');
  area.hidden=false;
  area.innerHTML=transferRenderMappingPanel()+'<h3>Документы перемещений — '+transferEscape(productionSheetName)+'</h3>'+
+ '<p id="transferReadinessSummary" class="muted" role="status">Проверяю готовность документов…</p>'+
  '<p class="muted">Перемещения отправляются в iiko в любом порядке, независимо друг от друга. '+
  'Кнопка блокируется сразу при запуске отправки, без проверки журнала iiko. '+
  'Большие пироги пересчитаны в куски ×8. Документы NEW, без проведения. '+
@@ -463,32 +464,62 @@ function transferButtonLabel(key){
  return 'Отправить в iiko';
 }
 function transferDisabledReason(doc,i,key){
- if(transferLive.sending.has(key))return 'Запрос сейчас отправляется';
- if(transferLive.locks.has(key)||localStorage.getItem(key))return 'Отправка уже запускалась. Сначала проверьте документ в iiko, чтобы избежать дубля';
- if(transferLive.busy)return 'Загружается справочник iiko';
- if(!transferLive.connected)return 'Нет подключения к iiko';
+ if(transferLive.sending.has(key))return 'Запрос сейчас отправляется в iiko';
+ const stored=String(localStorage.getItem(key)||'');
+ if(stored.startsWith('confirmed:')||transferLive.receipts.get(key)?.ok)
+   return 'Перемещение уже отправлено и подтверждено iiko. Повторная отправка запрещена.';
+ if(stored==='unknown')
+   return 'Результат предыдущей отправки неизвестен. Проверьте документ в iiko, не создавайте дубль.';
+ if(stored==='rejected')
+   return 'Предыдущая отправка была отклонена. Повтор заблокирован до проверки причины.';
+ if(stored||transferLive.locks.has(key))
+   return 'Отправка уже запускалась. Проверьте документ в iiko перед повтором.';
+ if(transferLive.busy)return 'Загружаются справочник iiko и сохранённые соответствия.';
+ if(!transferLive.connected)return 'Нет подключения к iiko. Нажмите «Обновить склады и номенклатуру iiko» над таблицей.';
+ if(!transferMappingReady())
+   return (typeof iikoDraftState!=='undefined'&&iikoDraftState.mappingError)||
+     'Сохранённые соответствия ещё не проверены на сервере.';
  const from=transferStore(i,'from'),to=transferStore(i,'to');
- if(!from)return 'Не выбран склад-отправитель iiko';
- if(!to)return 'Не выбран склад-получатель iiko (проверьте Рэдмонд)';
- if(from===to)return 'Склады отправителя и получателя совпадают';
- const errors=transferUploadLines(doc,i).errors;
- if(errors.length)return errors.slice(0,3).join('; ');
+ if(!from)return 'Не выбран склад-отправитель iiko (раскройте документ и выберите склад).';
+ if(!to)return 'Не выбран склад-получатель iiko (раскройте документ и выберите склад).';
+ if(from===to)return 'Склад отправителя совпадает со складом получателя.';
+ const report=transferUploadLines(doc,i);
+ if(report.errors.length)return 'Не готовы позиции: '+report.errors.length+'. '+
+   report.errors.slice(0,3).join('; ')+'. Нажмите «Сопоставить» у этих блюд.';
+ try{transferDate()}catch(error){return 'Проверьте дату документа: '+String(error.message||error)}
+ const pair=typeof planGuestStored==='function'?planGuestStored():null;
+ if(!pair?.deviceId||!/^[0-9a-f]{32}$/i.test(String(pair.token||'')))
+   return 'Нет сохранённого действующего кода MAIN для авторизации выгрузки.';
  return '';
 }
 function transferRefreshSendButtons(){
  if(typeof productionDocuments==='undefined')return;
+ let readyCount=0,blockedCount=0,confirmedCount=0;
+ const blockerSamples=[];
  for(let i=0;i<productionDocuments.length;i++){
-  const doc=productionDocuments[i],btn=document.getElementById('transferSend-'+i);
-  if(!btn)continue;
-  const key=transferLockKey(doc,i);
-  const ready=transferLive.connected&&transferStore(i,'from')&&transferStore(i,'to')&&
-   transferStore(i,'from')!==transferStore(i,'to')&&
-   !transferUploadLines(doc,i).errors.length;
-  const locked=transferLive.locks.has(key)||Boolean(localStorage.getItem(key));
-  const sending=transferLive.sending.has(key);
-  btn.disabled=transferLive.busy||!ready||locked||sending;
-  btn.textContent=transferButtonLabel(key);
+   const doc=productionDocuments[i],btn=document.getElementById('transferSend-'+i);
+   const key=transferLockKey(doc,i);
+   const reason=transferDisabledReason(doc,i,key);
+   const blocker=document.getElementById('transferBlocker-'+i);
+   if(blocker)blocker.textContent=reason?'Причина блокировки: '+reason:
+     'Готово к отправке. Проверьте склады и количества.';
+   if(btn){
+     btn.disabled=Boolean(reason);
+     btn.textContent=transferButtonLabel(key);
+   }
+   if(!reason)readyCount++;
+   else{
+     blockedCount++;
+     if(String(localStorage.getItem(key)||'').startsWith('confirmed:')||transferLive.receipts.get(key)?.ok)
+       confirmedCount++;
+     if(blockerSamples.length<3)blockerSamples.push(doc.source+' → '+doc.target+': '+reason);
+   }
  }
+ const summary=document.getElementById('transferReadinessSummary');
+ if(summary)summary.textContent='Готово к отправке: '+readyCount+
+   ' из '+productionDocuments.length+' документов. Заблокировано: '+blockedCount+
+   (confirmedCount?' (уже отправлено: '+confirmedCount+').':'.')+
+   (blockerSamples.length?' Проверьте причины под документами: '+blockerSamples.join(' | '):'');
 }
 async function transferConnect(){
  if(transferLive.busy)return;
@@ -555,10 +586,15 @@ async function transferPost(doc){
  }finally{clearTimeout(timer)}
 }
 async function transferSend(index){
- if(transferLive.busy||!transferLive.connected)return;
  const doc=productionDocuments[index];
  if(!doc||!doc.items?.length)return;
  const key=transferLockKey(doc,index);
+ const blocker=transferDisabledReason(doc,index,key);
+ if(blocker){
+   transferStatus('Отправка не началась: '+doc.source+' → '+doc.target+'. '+blocker,true);
+   transferRefreshSendButtons();
+   return;
+ }
  if(transferLive.sending.has(key)||transferLive.locks.has(key)||localStorage.getItem(key)){
    transferStatus('Отправка перемещения уже запускалась. Кнопка заблокирована.',true);return;
  }
