@@ -148,7 +148,35 @@ async function iikoLiveGetCatalog(){
     }
     return result;
   };
-  iikoLiveStatus('Проверяю справочник iiko одним запросом…');
+  // Primary path: one compact response with all IDs, names, articles, types
+  // and stores. It avoids the second page that times out in Yandex Browser.
+  // Validate the entire result before exposing any item to sending logic.
+  iikoLiveStatus('Получаю компактный справочник iiko одним запросом…');
+  let compactError=null;
+  try{
+    const compact=await iikoLiveReadViaXHR('catalog_compact',{},main,10000);
+    if(compact.format!=='rows-v1'||!Array.isArray(compact.catalog)||
+       !Array.isArray(compact.stores))
+      throw Error('Неверный формат компактного справочника iiko.');
+    const expanded={
+      ok:true,source:'iikoServer/compact',count:compact.count,
+      catalog:compact.catalog.map(row=>{
+        if(!Array.isArray(row)||row.length!==4)
+          throw Error('Некорректная строка номенклатуры iiko.');
+        return {id:row[0],name:row[1],article:row[2],type:row[3]};
+      }),
+      stores:compact.stores.map(row=>{
+        if(!Array.isArray(row)||row.length!==3)
+          throw Error('Некорректная строка склада iiko.');
+        return {id:row[0],name:row[1],code:row[2]};
+      })
+    };
+    return validFull(expanded);
+  }catch(error){
+    compactError=String(error?.message||error);
+    iikoLiveStatus('Компактный справочник не получен ('+compactError+
+      '). Пробую резервный запрос…');
+  }
   let fullError=null;
   try{
     // One fast request with a hard browser timeout, instead of many long
