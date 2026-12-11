@@ -28,7 +28,7 @@ const docs=items.map((name,i)=>({date:'12.12Сб',source:sources[i],target:targe
 // correspondences; the earlier five-item smoke test missed this scale.
 for(let i=0;i<34;i++)docs[i%5].items.push({name:extraItems[i],quantity:1,weight:'100гр'});
 const errs=[],calls=[];
-let rejectFullCatalog=false, rejectAllCatalog=false;
+let rejectFullCatalog=false, rejectAllCatalog=false, rejectRelayCatalog=false;
 (async()=>{
 const browser=await chromium.launch({
  executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',
@@ -50,7 +50,13 @@ try{
    if(/\/plan-bridge-guest$|\/stolovaya-main-plan-relay$/.test(url)){
      if(data.action==='device_status')output={ok:true,device:{id:DEVICE,last_seen_at:'2026-11-11T19:29:06.721Z'}};
      else if(data.action==='iiko_map_list')output={ok:true,mappings:mapping};
-     else output={ok:false,error:'Non-read action prohibited'};
+     else if(data.action==='iiko_catalog_bridge'){
+       output=(rejectRelayCatalog||rejectAllCatalog)?
+         {ok:false,error:'Read-only relay deliberately unavailable'}:
+         {ok:true,format:'rows-v1',count:56,source:'iikoServer/pomogator-bridge',
+          catalog:catalog.slice(0,56).map(p=>[p.id,p.name,p.article,p.type]),
+          stores:stores.map(p=>[p.id,p.name,''])};
+     }else output={ok:false,error:'Non-read action prohibited'};
    }else if(/\/stolovaya-iiko-pomogator-drafts$/.test(url)&&data.action==='catalog_compact'){
      output=rejectAllCatalog?{ok:false,error:'Read-only iiko catalogue deliberately unavailable'}:
        rejectFullCatalog?{ok:false,error:'Compact catalogue deliberately unavailable'}:
@@ -105,13 +111,13 @@ try{
  }));
  assert.equal(state.connected,true);
  assert.equal(state.mappingCount,56);
- assert.equal(state.catalogCount,176,'All compact catalogue rows must be expanded');
+ assert.equal(state.catalogCount,56,'Authenticated relay returns 56 relevant verified products');
  assert.deepEqual(state.ready,[true,true,true,true,true],'Every transfer must become ready');
  assert.deepEqual(state.disabled,[false,false,false,false,false],'Real buttons must be enabled');
  assert.match(state.summary,/Готово к отправке: 5 из 5/);
  assert.equal(calls.filter(x=>x.action==='upload_transfer').length,0);
- assert.equal(calls.filter(x=>x.action==='catalog_compact').length,1,'Compact catalogue fetched in one XHR');
-  assert.equal(calls.filter(x=>x.action==='catalog').length,0,'Full catalogue not needed');
+ assert.equal(calls.filter(x=>x.action==='iiko_catalog_bridge').length,1,'Read-only Pomogator relay is used first');
+ assert.equal(calls.filter(x=>x.action==='catalog_compact').length,0,'Direct iiko domain is not needed');
  assert.equal(calls.filter(x=>x.action==='catalog_page').length,0,'No slow pagination when XHR works');
  assert.ok(calls.filter(x=>x.action==='iiko_map_list').length>=1);
  const fingerprint=await page.locator('#transferDiagnosticStatus').innerText();
@@ -121,6 +127,7 @@ try{
  const mappingCallsBefore=calls.filter(x=>x.action==='iiko_map_list').length;
  // Reconnect should gracefully switch to two XHR pages when a full-body
  // request fails, without blocking verified transfer buttons.
+ rejectRelayCatalog=true;
  rejectFullCatalog=true;
  await page.evaluate(()=>transferConnect(false));
  await page.waitForFunction(()=>transferLive.busy===false,null,{timeout:35000});
@@ -149,6 +156,7 @@ try{
  assert.ok(errorState.disabled.every(Boolean),'No send allowed with unverified catalogue');
  assert.match(errorState.message,/Не удалось|не завершена|Ошибка/);
  rejectAllCatalog=false;
+ rejectRelayCatalog=false;
  rejectFullCatalog=false;
  await page.evaluate(()=>transferConnect(false));
  assert.equal(await page.evaluate(()=>transferLive.connected),true);
