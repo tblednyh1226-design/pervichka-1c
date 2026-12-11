@@ -11,7 +11,9 @@ const extract=html.slice(html.indexOf('id="productionPanelTransfers"'),
 assert.ok(extract.includes('id="transferMainOptional"'));
 assert.ok(extract.indexOf('id="prodfile"')<extract.indexOf('id="transferMainOptional"'),
  'Local Excel must be shown before optional MAIN tools');
-assert.match(extract,/Код или соединение с MAIN для загрузки файла не требуются/);
+assert.match(extract,/Работа без кодов/);
+assert.match(html,/<details id="planBridgeOptional" hidden/);
+assert.match(html,/<details id="transferMainOptional" hidden/);
 assert.match(html,/id="morningManualBrowseBtn"/);
 assert.match(html,/id="planBridgeOptional"/);
 assert.doesNotMatch(tabs,/void productionMainConnectionStatus\(\)/,
@@ -42,7 +44,7 @@ const document={
 };
 const ctx=vm.createContext({
  document,localStorage,console,Date,Intl,Map,Set,
- URL,AbortController,setTimeout,clearTimeout,
+ URL,URLSearchParams,location:{search:''},AbortController,setTimeout,clearTimeout,
  SUPABASE_URL:'https://demo.supabase.co',SUPABASE_KEY:'public-fixture',
  window:{confirm:()=>false},
  fetch(){networkCalls++;throw Error('MAIN should not be contacted')}
