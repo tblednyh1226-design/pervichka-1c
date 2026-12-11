@@ -71,46 +71,77 @@ async function iikoDraftLoadCatalog(){
   }catch(e){iikoDraftInvalidate('Ошибка справочника iiko: '+(e.message||e))}
 }
 
-async function iikoDraftLoadMappings(){
+// Load common mappings atomically. During a refresh, keep the previous
+// mapping snapshot for display but mark it unverified until the server replies.
+// NEVER show an empty mapping list or allow sending while loading.
+function iikoDraftLoadMappings(){
   const device=typeof planGuestStored==='function'?planGuestStored():{deviceId:'',token:''};
-  iikoDraftState.mappingDevice=device.deviceId||'';
-  iikoDraftState.mappings=new Map();
-  iikoDraftState.mappingLoaded=false;
-  if(!device.deviceId||!device.token){
-    iikoDraftState.mappingError='Чтобы сохранять общие соответствия, подключите MAIN с 32-символьным кодом.';
-    iikoDraftState.mappingLoaded=true;
-    iikoDraftRenderSaved();
-    iikoDraftAutoCheck();
-    return;
+  const deviceId=String(device.deviceId||'');
+  const token=String(device.token||'');
+  if(iikoDraftState.mappingLoading&&iikoDraftState.mappingRequestDevice===deviceId&&
+     iikoDraftState.mappingPromise)return iikoDraftState.mappingPromise;
+  const sequence=(iikoDraftState.mappingSequence||0)+1;
+  iikoDraftState.mappingSequence=sequence;
+  iikoDraftState.mappingDevice=deviceId;
+  // Correspondences from another MAIN must never be shown for this device.
+  if(iikoDraftState.mappingSnapshotDevice!==deviceId){
+    iikoDraftState.mappings=new Map();
+    iikoDraftState.mappingSnapshotDevice=deviceId;
   }
-  iikoDraftState.mappingLoading=true;
+  iikoDraftState.mappingLoaded=false;
+  iikoDraftState.mappingLoading=Boolean(deviceId&&token);
+  iikoDraftState.mappingRequestDevice=deviceId;
   iikoDraftState.mappingError='';
-  iikoDraftInvalidate('Загружаю общие сохранённые соответствия iiko…');
-  try{
-    const response=await planGuestFetch('iiko_map_list');
-    // Do not attach mappings from the previous MAIN after reconnecting to another device.
-    const now=planGuestStored();
-    if(now.deviceId!==device.deviceId)return;
-    for(const row of response.mappings||[]){
-      if(!row.source_key||!(row.target_id||row.target_article))continue;
-      iikoDraftState.mappings.set(row.source_key,row);
-    }
-    iikoDraftState.mappingLoaded=true;
-  }catch(e){
-    iikoDraftState.mappingError='Не удалось загрузить сохранённые соответствия: '+String(e.message||e);
-  }finally{
+  const isCurrent=()=>iikoDraftState.mappingSequence===sequence&&
+    iikoDraftState.mappingDevice===deviceId&&
+    (typeof planGuestStored!=='function'||planGuestStored()?.deviceId===deviceId);
+  if(!deviceId||!/^[0-9a-f]{32}$/i.test(token)){
     iikoDraftState.mappingLoading=false;
+    iikoDraftState.mappings=new Map();
+    iikoDraftState.mappingError='Нет сохранённой привязки MAIN в этом браузере. Для доступа к ранее сохранённым соответствиям используйте прежний код MAIN. Компьютер MAIN при этом может быть выключен.';
     iikoDraftRenderSaved();
     iikoDraftAutoCheck();
-    if(typeof transferRender==='function'&&typeof productionDocuments!=='undefined'&&productionDocuments.length){
-      // A transfer preview failure must not abort loading or changing saved
-      // mappings used for cooking-act exports.
-      try{transferRender()}catch(error){
-        console.warn('POMOGATOR_TRANSFER_PREVIEW_ERROR',String(error?.message||error));
+    if(typeof transferRender==='function'&&typeof productionDocuments!=='undefined'&&productionDocuments.length)
+      try{transferRender()}catch(error){console.warn('POMOGATOR_TRANSFER_PREVIEW_ERROR',String(error?.message||error))}
+    return Promise.resolve();
+  }
+  iikoDraftInvalidate('Проверяю сохранённые соответствия на сервере. Ранее подтверждённые записи не удаляются…');
+  const pending=(async()=>{
+    try{
+      const response=await planGuestFetch('iiko_map_list');
+      if(!isCurrent())return;
+      if(!Array.isArray(response?.mappings))throw Error('Сервер не вернул список сохранённых соответствий.');
+      const fresh=new Map();
+      for(const row of response.mappings){
+        if(!row?.source_key||!(row.target_id||row.target_article))continue;
+        fresh.set(row.source_key,row);
+      }
+      iikoDraftState.mappings=fresh; // Replace only after a complete response.
+      iikoDraftState.mappingLoaded=true;
+      iikoDraftState.mappingError='';
+    }catch(error){
+      if(!isCurrent())return;
+      iikoDraftState.mappingLoaded=false;
+      iikoDraftState.mappingError='Не удалось проверить сохранённые соответствия: '+String(error?.message||error)+
+        '. Записи на сервере не удалялись. Проверьте подключение и повторите загрузку справочника.';
+    }finally{
+      if(!isCurrent())return;
+      iikoDraftState.mappingLoading=false;
+      iikoDraftState.mappingPromise=null;
+      iikoDraftRenderSaved();
+      iikoDraftAutoCheck();
+      if(typeof transferRender==='function'&&typeof productionDocuments!=='undefined'&&productionDocuments.length){
+        // A transfer preview failure cannot prevent or roll back mapping load.
+        try{transferRender()}catch(error){
+          console.warn('POMOGATOR_TRANSFER_PREVIEW_ERROR',String(error?.message||error));
+        }
       }
     }
-  }
+  })();
+  iikoDraftState.mappingPromise=pending;
+  return pending;
 }
+
 function iikoDraftRenderSaved(){
   const el=document.getElementById('iikoDraftSavedMappings');
   if(!el)return;
