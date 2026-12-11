@@ -35,6 +35,18 @@ class FakeXHR{
    const body=JSON.parse(raw);
    if(body.action==='upload'){uploadXHR++;throw Error('Upload fallback prohibited')}
    altReads++;
+   if(body.action==='catalog_compact'){
+     if(mode==='full'){
+       this.status=200;
+       this.responseText=JSON.stringify({ok:true,format:'rows-v1',count:catalog.length,
+         catalog:catalog.map(p=>[p.id,p.name,p.article,p.type]),
+         stores:stores.map(p=>[p.id,p.name,''])});
+       queueMicrotask(()=>this.onload());
+     }else{
+       queueMicrotask(()=>this.onerror());
+     }
+     return;
+   }
    if(body.action==='catalog'){
      if(mode==='full'){
        this.status=200;
@@ -63,13 +75,13 @@ vm.runInContext(source,ctx,{filename:'production-iiko-live.js'});
  const full=await ctx.iikoLiveGetCatalog();
  assert.equal(full.catalog.length,137);
  assert.equal(full.stores.length,2);
- assert.equal(altReads,1,'Full catalogue should require one fast XHR');
+ assert.equal(altReads,1,'All catalogue rows should require one compact XHR');
  assert.equal(reads,0,'No slow fetch body reads for successful full XHR');
  assert.equal(writes,0,'Catalogue must not write iiko documents');
  mode='paged';
  const paged=await ctx.iikoLiveGetCatalog();
  assert.equal(paged.catalog.length,137);
- assert.equal(altReads,4,'Failed full XHR + two 120-item pages, total four requests');
+ assert.equal(altReads,5,'Compact + full fallback + two pages after one initial success');
  assert.equal(reads,0,'Paged fallback should still use XHR first');
  // A document POST with unreadable body must never fall back to another POST.
  await assert.rejects(()=>ctx.iikoLiveCall('upload',{document:{status:'NEW'}}),
@@ -86,5 +98,5 @@ vm.runInContext(source,ctx,{filename:'production-iiko-live.js'});
  await assert.rejects(()=>ctx.iikoLiveGetCatalog(),/Не удалось получить часть 1/);
  assert.equal(reads-before,1,'Failed fallback must not duplicate slow fetch');
  assert.equal(uploadXHR,0);
- console.log('iiko catalogue transport: one-XHR fast path, paged XHR fallback, completeness check and no upload retry passed');
+ console.log('iiko catalogue transport: one compact XHR, legacy fallback, completeness and no upload retry passed');
 })().catch(err=>{console.error(err);process.exitCode=1});
