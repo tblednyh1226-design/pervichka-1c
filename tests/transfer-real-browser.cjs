@@ -90,6 +90,13 @@ try{
  assert.equal(calls.filter(x=>x.action==='upload_transfer').length,0);
  assert.equal(calls.filter(x=>x.action==='catalog').length,1);
  assert.ok(calls.filter(x=>x.action==='iiko_map_list').length>=1);
+ const fingerprint=await page.locator('#transferDiagnosticStatus').innerText();
+ assert.match(fingerprint,/подтверждённые соответствия этого MAIN: 5/);
+ // Explicitly show a helpful warning when this browser is paired to a MAIN
+ // registration without the previously saved correspondences.
+ await page.evaluate(()=>{iikoDraftState.mappings=new Map();transferRender()});
+ const withoutMappings=await page.locator('#transferDiagnosticStatus').innerText();
+ assert.match(withoutMappings,/нет сохранённых соответствий/);
  // A failed catalogue fetch must NEVER leave stale "loading" indefinitely.
  await page.evaluate(()=>{
    transferLive.connected=false;transferLive.busy=false;
