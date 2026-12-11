@@ -533,57 +533,94 @@ function transferRefreshSendButtons(){
    (confirmedCount?' (уже отправлено: '+confirmedCount+').':'.')+
    (blockerSamples.length?' Проверьте причины под документами: '+blockerSamples.join(' | '):'');
 }
+// One coordinated, read-only catalogue/mapping connection per attempt.
+// Rendering while busy used to leave disabled controls on screen if the final
+// (full, mapped) preview failed. Always clear busy BEFORE rendering.
 async function transferConnect(isAutomatic=false){
- if(transferLive.busy)return;
- // If a manual refresh starts, keep the same auto-connection key so the
- // final preview cannot immediately trigger an unrequested second request.
- const pairForKey=typeof planGuestStored==='function'?planGuestStored():null;
- if(pairForKey?.deviceId&&typeof productionDocuments!=='undefined'&&productionDocuments.length)
-   transferLive.autoConnectKey=pairForKey.deviceId+':'+transferSignature();
+ if(transferLive.busy){
+   if(!isAutomatic)transferStatus('Проверка iiko уже выполняется. Дождитесь её завершения.');
+   return;
+ }
+ const pair=typeof planGuestStored==='function'?planGuestStored():null;
+ if(pair?.deviceId&&typeof productionDocuments!=='undefined'&&productionDocuments.length)
+   transferLive.autoConnectKey=pair.deviceId+':'+transferSignature();
  transferLive.busy=true;
  const button=document.getElementById('prodConnectIikoBtn');
  if(button)button.disabled=true;
- transferStatus('Подключаю единый справочник номенклатуры iiko и соответствия MAIN…');
+ transferStatus('Проверяю справочник iiko и ранее сохранённые соответствия…');
+ let failure=null;
  try{
    if(typeof iikoLiveConnect!=='function'||typeof iikoDraftLoadMappings!=='function')
-     throw Error('Общий модуль сопоставлений не загружен');
-   const pair=typeof planGuestStored==='function'?planGuestStored():null;
-   if(!pair?.deviceId||!pair?.token)throw Error('Сначала подключите MAIN');
-   // Refresh BOTH saved mappings and the iiko catalog on every explicit
-   // connection; changes made on another browser become visible immediately.
-   await iikoDraftLoadMappings();
-   await iikoLiveConnect();
+     throw Error('Общий модуль сопоставлений не загружен.');
+   if(!pair?.deviceId||!/^[0-9a-f]{32}$/i.test(String(pair.token||'')))
+     throw Error('Этот браузер не подключён к сохранённой регистрации MAIN. Агент MAIN для ручной выгрузки не нужен.');
+   // Reuse a verified read-only catalogue from the cooking tab if available.
+   // Manual refresh explicitly re-fetches it, but a normal Excel import does
+   // not repeat successful requests merely because another tab was opened.
+   if(!isAutomatic||!iikoLiveState.connected||
+      iikoLiveState.mainDevice!==pair.deviceId||
+      !iikoDraftState.catalogCount||!iikoLiveState.stores.length){
+     await iikoLiveConnect();
+   }
    if(!iikoLiveState.connected||iikoLiveState.mainDevice!==pair.deviceId)
-     throw Error('iiko не подключена. Проверьте соединение на вкладке приготовления');
+     throw Error('Подключение iiko не завершено. '+String(document.getElementById('iikoLiveStatus')?.textContent||'Проверьте соединение.'));
    if(!iikoDraftState.mappingLoaded||iikoDraftState.mappingDevice!==pair.deviceId)
      await iikoDraftLoadMappings();
    if(!iikoDraftState.mappingLoaded||iikoDraftState.mappingDevice!==pair.deviceId)
-     throw Error(iikoDraftState.mappingError||'Не удалось загрузить общие соответствия');
-   transferLive.catalog=iikoDraftState.catalogList.filter(p=>transferUUID.test(String(p.id||'')));
-   transferLive.catalogById=new Map(transferLive.catalog.map(p=>[p.id,p]));
-   transferLive.stores=iikoLiveState.stores.filter(p=>transferUUID.test(String(p.id||'')));
-   if(!transferLive.catalog.length||!transferLive.stores.length)
-     throw Error('iiko не вернула блюда или склады');
+     throw Error(iikoDraftState.mappingError||'Не удалось проверить сохранённые соответствия.');
+   // Validate all client state before claiming successful connection.
+   const catalog=iikoDraftState.catalogList.filter(p=>transferUUID.test(String(p.id||'')));
+   const stores=iikoLiveState.stores.filter(p=>transferUUID.test(String(p.id||'')));
+   if(!catalog.length||!stores.length)
+     throw Error('Справочник iiko не содержит доступных блюд или складов.');
+   if(planGuestStored()?.deviceId!==pair.deviceId)
+     throw Error('Код MAIN изменился во время подключения. Справочник необходимо обновить.');
+   transferLive.catalog=catalog;
+   transferLive.catalogById=new Map(catalog.map(p=>[p.id,p]));
+   transferLive.stores=stores;
    transferLive.connected=true;
    transferLive.lastConnectionError='';
-   transferStatus('Единый справочник подключён: '+transferLive.catalog.length+
-     ' блюд, '+transferLive.stores.length+' складов, '+
-     iikoDraftState.mappings.size+' подтверждённых соответствий. Одинаково для обеих вкладок.');
-   if(productionDocuments?.length)transferRender();
- }catch(e){
+   transferStatus('iiko подключена: '+catalog.length+' позиций, '+stores.length+
+     ' складов, '+iikoDraftState.mappings.size+
+     ' сохранённых соответствий. Проверяю готовность каждого перемещения…');
+ }catch(error){
+   failure=error;
    transferLive.connected=false;
-   transferLive.lastConnectionError=String(e.message||e);
-   transferStatus('Не удалось завершить проверку iiko: '+transferLive.lastConnectionError+
+   transferLive.lastConnectionError=String(error?.message||error);
+   transferStatus('Проверка iiko не завершена: '+transferLive.lastConnectionError+
      '. Повторите вручную кнопкой «Обновить склады и номенклатуру iiko».',true);
  }finally{
+   // Crucial ordering: buttons must never be rendered with a stale busy flag.
    transferLive.busy=false;
    if(button)button.disabled=false;
-   // Rebuild diagnostic messages as well as buttons after catalog loading.
-   // Previously transferRender ran while busy=true, leaving stale "loading" notices.
-   if(typeof productionDocuments!=='undefined'&&productionDocuments.length)transferRender();
-   else transferRefreshSendButtons();
+   if(typeof productionDocuments!=='undefined'&&productionDocuments.length){
+     try{
+       transferRender();
+     }catch(error){
+       console.error('TRANSFER_FINAL_RENDER_FAILED',error);
+       transferStatus('Ошибка обновления документов после проверки iiko: '+
+         String(error?.message||error)+
+         '. Сохранённые соответствия не изменены; попробуйте обновить страницу.',true);
+       // Even a failed document preview must not leave the old "loading"
+       // status permanently. Refresh existing controls and visible summary.
+       try{transferRefreshSendButtons()}catch(e){
+         console.error('TRANSFER_BUTTON_REFRESH_FAILED',e);
+       }
+     }
+   }else{
+     try{transferRefreshSendButtons()}catch(error){console.warn('TRANSFER_REFRESH_FAILED',error)}
+   }
+   if(!failure&&transferLive.connected){
+     const n=typeof productionDocuments!=='undefined'?productionDocuments.length:0;
+     const ready=(typeof productionDocuments!=='undefined'?
+       productionDocuments.filter((doc,i)=>
+         !transferDisabledReason(doc,i,transferLockKey(doc,i))).length:0);
+     transferStatus('iiko подключена; готово к отправке: '+ready+' из '+n+
+       '. Если есть блокировки, причины указаны под каждым перемещением.');
+   }
  }
 }
+
 async function transferPost(doc){
  const pair=typeof planGuestStored==='function'?planGuestStored():null;
  if(!pair?.deviceId||!/^[0-9a-f]{32}$/i.test(pair.token||''))
