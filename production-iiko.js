@@ -700,7 +700,7 @@ function productionBuild(){
       converted.length+' строк переведено в куски (×8).':'нет позиций для пересчёта ×8.')+
     redmondNote+' Откройте документы и проверьте блюда, количества и склады до отправки в iiko.';
   // Catalogue read only. Sending iiko documents remains manual.
-  if(typeof transferConnect==='function'&&typeof planGuestStored==='function'&&
+  if((typeof currentWorkbookApplying==='undefined'||!currentWorkbookApplying)&&typeof transferConnect==='function'&&typeof planGuestStored==='function'&&
      planGuestStored()?.token&&typeof transferLive!=='undefined'&&
      !transferLive.connected&&!transferLive.busy)void transferConnect();
 
