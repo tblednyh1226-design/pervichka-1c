@@ -20,7 +20,7 @@ function planBridgeRefreshSavedCode(){
   const hasCode=Boolean(saved.deviceId&&/^[0-9a-f]{32}$/i.test(saved.token));
   const status=document.getElementById('planBridgeSavedCode');
   if(status)status.textContent=hasCode
-    ?'Код MAIN сохранён на этом устройстве. После обновления страницы вводить его заново не нужно.'
+    ?'Подключение для iiko сохранено в этом браузере и используется автоматически.'
     :'Код пока не сохранён. Введите 32 символа и нажмите «Подключить MAIN».';
   const reveal=document.getElementById('planBridgeShowCodeBtn');
   if(reveal){
@@ -505,9 +505,9 @@ async function planBridgeRequest() {
     if(btn)btn.disabled=false;
   }
 }
+// Local Excel is the normal mode. Preserve any previously paired iiko
+// credentials but do not contact MAIN on page load or on tab navigation:
+// its old 30+45-second health checks could run in parallel with iiko lookups.
 document.addEventListener('DOMContentLoaded',()=>{
   planBridgeRestoreSavedCode();
-  const btn=document.querySelector("#home button[onclick=\"show('iiko')\"]");
-  if(btn)btn.addEventListener('click',()=>setTimeout(planBridgeDeviceStatus,200));
-  planBridgeDeviceStatus();
 });
