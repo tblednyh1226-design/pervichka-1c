@@ -509,5 +509,15 @@ async function planBridgeRequest() {
 // credentials but do not contact MAIN on page load or on tab navigation:
 // its old 30+45-second health checks could run in parallel with iiko lookups.
 document.addEventListener('DOMContentLoaded',()=>{
+  // Ordinary staff never see the legacy MAIN code inputs. Maintenance mode
+  // is a display-only toggle, not authentication or a security bypass.
+  // Existing iiko permissions remain validated by the server.
+  const maintenance=new URLSearchParams(location.search).get('setup')==='1';
+  if(maintenance){
+    for(const id of ['planBridgeOptional','transferMainOptional']){
+      const el=document.getElementById(id);
+      if(el)el.hidden=false;
+    }
+  }
   planBridgeRestoreSavedCode();
 });
