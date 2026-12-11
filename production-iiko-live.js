@@ -154,6 +154,7 @@ function iikoLiveCurrentSourceKeys(){
   };
   if(typeof productionDocuments!=='undefined')collect(productionDocuments);
   if(typeof morningState!=='undefined')collect(morningState.result?.documents);
+  if(typeof customerInvoiceSourceKeys==='function')for(const key of customerInvoiceSourceKeys())keys.add(key);
   return keys;
 }
 async function iikoLiveGetCatalog(){
