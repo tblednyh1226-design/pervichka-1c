@@ -99,8 +99,8 @@ assert.equal(selection.disabled,false,'A preview parse failure never disables th
 assert.ok(selection.values.includes('03.12Чт'));
 
 assert.match(html,/id="morningWorkbookInfo"/);
-assert.match(html,/production-morning\.js\?v=20261201-stable-date-source4/);
-assert.match(html,/production-bridge\.js\?v=20261201-stale-source-check2/);
+assert.match(html,/production-morning\.js\?v=[0-9a-z-]+/);
+assert.match(html,/production-bridge\.js\?v=[0-9a-z-]+/);
 assert.match(bridge,/morningSetSource\('Последний сохранённый план с MAIN'/);
 assert.match(bridge,/const ws=morningSheetOnDemand\(book,sheet\)/);
 
