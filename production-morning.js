@@ -541,6 +541,10 @@ async function morningLoadManualBlob(file){
   // Block exports from a previous file immediately, even while a large XLSX
   // is being read. Late completion of an older read cannot overwrite a new file.
   morningState.result=null;
+  morningState.book=null;morningState.bytes=null;
+  morningState.fileName='';morningState.selectedSheet='';
+  morningState.sourceLabel='';morningState.sourceReadyAt=null;
+  morningSyncSheetPicker();
   if(typeof iikoDraftInvalidate==='function')iikoDraftInvalidate('Загружается новый Excel. Предыдущие акты сняты с выгрузки.');
   const preview=document.getElementById('morningPreview');
   if(preview)preview.innerHTML='';
