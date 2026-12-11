@@ -617,12 +617,13 @@ async function transferConnect(isAutomatic=false){
    }
    if(!iikoLiveState.connected||iikoLiveState.mainDevice!==pair.deviceId)
      throw Error('Подключение iiko не завершено. '+String(document.getElementById('iikoLiveStatus')?.textContent||'Проверьте соединение.'));
-   // A deliberate refresh also refreshes saved mappings from the server,
-   // including edits made in another browser. Automatic Excel imports reuse
-   // already-verified mapping data and avoid redundant network calls.
+   // iikoLiveConnect already retrieves mappings when needed. Refreshing
+   // them again immediately after success reset mappingLoaded=false and
+   // could keep every send button in a false "loading" state.
+   // Preserve the verified snapshot for this exact MAIN registration.
    const alreadyMapped=iikoDraftState.mappingLoaded&&
      iikoDraftState.mappingDevice===pair.deviceId;
-   if(!isAutomatic||!alreadyMapped)await iikoDraftLoadMappings();
+   if(!alreadyMapped)await iikoDraftLoadMappings();
    if(!iikoDraftState.mappingLoaded||iikoDraftState.mappingDevice!==pair.deviceId)
      throw Error(iikoDraftState.mappingError||'Не удалось проверить сохранённые соответствия.');
    // Validate all client state before claiming successful connection.
