@@ -176,7 +176,10 @@ function transferUnverifiedMappingSummary(){
    reason='Загружаю и сверяю сохранённые соответствия и номенклатуру iiko…';
  else if(state?.mappingError)reason=state.mappingError;
  else if(!state?.mappingLoaded)reason='Сохранённые соответствия ещё не проверены на сервере.';
- else reason='Справочник iiko не подключён. Нажмите «Обновить склады и номенклатуру iiko».';
+ else reason=(transferLive.lastConnectionError?
+   'Проверка завершилась ошибкой: '+transferLive.lastConnectionError+'. ':
+   'Справочник iiko ещё не подключён. ')+
+   'Нажмите «Обновить склады и номенклатуру iiko».';
  return '<section id="transferMappingPanel"><h3>Сопоставление номенклатуры iiko</h3>'+
    '<p><b>В Excel '+keys.size+' различных наименований. Проверка соответствий ещё не завершена.</b></p>'+
    (cached?'<p class="muted">В памяти '+cached+' ранее загруженных соответствий; повторная проверка не завершена.</p>':'')+
@@ -351,11 +354,18 @@ function transferStore(di,kind){
  // Explicit manual choice wins; otherwise resolve from the loaded iiko stores.
  return transferLive.stores.some(s=>s.id===stored)?stored:transferExactStore(name);
 }
+// Only one automatic connection per loaded set of transfer documents.
+// Re-rendering a failed connection must never start another network request.
+// A user can always retry explicitly with the "Обновить ..." button.
 function transferEnsureCatalog(){
  if(typeof productionDocuments==='undefined'||!productionDocuments.length||
     transferLive.connected||transferLive.busy)return;
  const pair=typeof planGuestStored==='function'?planGuestStored():null;
- if(pair?.deviceId&&pair?.token)void transferConnect();
+ if(!pair?.deviceId||!/^[0-9a-f]{32}$/i.test(String(pair.token||'')))return;
+ const key=pair.deviceId+':'+transferSignature();
+ if(transferLive.autoConnectKey===key)return;
+ transferLive.autoConnectKey=key;
+ void transferConnect(true);
 }
 function transferRememberStore(di,kind,value){
  transferLive.warehouse.set(di+':'+kind,String(value||''));
@@ -475,7 +485,9 @@ function transferDisabledReason(doc,i,key){
  if(stored||transferLive.locks.has(key))
    return 'Отправка уже запускалась. Проверьте документ в iiko перед повтором.';
  if(transferLive.busy)return 'Загружаются справочник iiko и сохранённые соответствия.';
- if(!transferLive.connected)return 'Нет подключения к iiko. Нажмите «Обновить склады и номенклатуру iiko» над таблицей.';
+ if(!transferLive.connected)return (transferLive.lastConnectionError?
+   'Не удалось подключиться: '+transferLive.lastConnectionError+'. ':'Нет подключения к iiko. ')+
+   'Нажмите «Обновить склады и номенклатуру iiko» над таблицей.';
  if(!transferMappingReady())
    return (typeof iikoDraftState!=='undefined'&&iikoDraftState.mappingError)||
      'Сохранённые соответствия ещё не проверены на сервере.';
@@ -521,8 +533,13 @@ function transferRefreshSendButtons(){
    (confirmedCount?' (уже отправлено: '+confirmedCount+').':'.')+
    (blockerSamples.length?' Проверьте причины под документами: '+blockerSamples.join(' | '):'');
 }
-async function transferConnect(){
+async function transferConnect(isAutomatic=false){
  if(transferLive.busy)return;
+ // If a manual refresh starts, keep the same auto-connection key so the
+ // final preview cannot immediately trigger an unrequested second request.
+ const pairForKey=typeof planGuestStored==='function'?planGuestStored():null;
+ if(pairForKey?.deviceId&&typeof productionDocuments!=='undefined'&&productionDocuments.length)
+   transferLive.autoConnectKey=pairForKey.deviceId+':'+transferSignature();
  transferLive.busy=true;
  const button=document.getElementById('prodConnectIikoBtn');
  if(button)button.disabled=true;
@@ -548,13 +565,16 @@ async function transferConnect(){
    if(!transferLive.catalog.length||!transferLive.stores.length)
      throw Error('iiko не вернула блюда или склады');
    transferLive.connected=true;
+   transferLive.lastConnectionError='';
    transferStatus('Единый справочник подключён: '+transferLive.catalog.length+
      ' блюд, '+transferLive.stores.length+' складов, '+
      iikoDraftState.mappings.size+' подтверждённых соответствий. Одинаково для обеих вкладок.');
    if(productionDocuments?.length)transferRender();
  }catch(e){
    transferLive.connected=false;
-   transferStatus('Справочник: '+String(e.message||e),true);
+   transferLive.lastConnectionError=String(e.message||e);
+   transferStatus('Не удалось завершить проверку iiko: '+transferLive.lastConnectionError+
+     '. Повторите вручную кнопкой «Обновить склады и номенклатуру iiko».',true);
  }finally{
    transferLive.busy=false;
    if(button)button.disabled=false;
