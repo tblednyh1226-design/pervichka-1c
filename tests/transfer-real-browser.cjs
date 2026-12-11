@@ -28,7 +28,7 @@ const docs=items.map((name,i)=>({date:'12.12Сб',source:sources[i],target:targe
 // correspondences; the earlier five-item smoke test missed this scale.
 for(let i=0;i<34;i++)docs[i%5].items.push({name:extraItems[i],quantity:1,weight:'100гр'});
 const errs=[],calls=[];
-let rejectFullCatalog=false, rejectAllCatalog=false, rejectRelayCatalog=false, rejectRelayFullOnly=false;
+let rejectFullCatalog=false, rejectAllCatalog=false, rejectRelayCatalog=false, rejectRelayFullOnly=false, rejectFullMappings=true;
 (async()=>{
 const browser=await chromium.launch({
  executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',
@@ -49,7 +49,13 @@ try{
    let output;
    if(/\/plan-bridge-guest$|\/stolovaya-main-plan-relay$/.test(url)){
      if(data.action==='device_status')output={ok:true,device:{id:DEVICE,last_seen_at:'2026-11-11T19:29:06.721Z'}};
-     else if(data.action==='iiko_map_list')output={ok:true,mappings:mapping};
+     else if(data.action==='iiko_map_list')
+       output=rejectFullMappings?{ok:true,mappings:'CORRUPTED'}:{ok:true,mappings:mapping};
+     else if(data.action==='iiko_map_list_page'){
+       const offset=Number(data.offset||0),limit=Number(data.limit||12);
+       output={ok:true,offset,total:mapping.length,
+         mappings:mapping.slice(offset,offset+limit)};
+     }
      else if(data.action==='iiko_catalog_bridge'){
        output=(rejectRelayCatalog||rejectAllCatalog||
          (rejectRelayFullOnly&&!data.page))?
@@ -118,6 +124,8 @@ try{
  }));
  assert.equal(state.connected,true);
  assert.equal(state.mappingCount,56);
+ assert.equal(calls.filter(x=>x.action==='iiko_map_list_page').length,5,
+   '56 saved mappings must recover as five 12-row XHR pages when full body is corrupt');
  assert.equal(state.catalogCount,56,'Authenticated relay returns 56 relevant verified products');
  assert.deepEqual(state.ready,[true,true,true,true,true],'Every transfer must become ready');
  assert.deepEqual(state.disabled,[false,false,false,false,false],'Real buttons must be enabled');
