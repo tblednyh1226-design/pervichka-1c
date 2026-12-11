@@ -34,6 +34,7 @@ jobs:
           node tests/transfer-send-readiness.test.cjs
           node tests/transfer-catalog-lifecycle.test.cjs
           node tests/iiko-catalog-transport.test.cjs
+          node tests/cooking-relay-upload.test.cjs
       - name: Test full HTML in headless Chrome (no iiko writes)
         run: |
           npm install --no-save --ignore-scripts playwright-core@1.58.2
