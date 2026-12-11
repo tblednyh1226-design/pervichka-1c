@@ -21,7 +21,7 @@ function iikoLiveReadViaXHR(action,extra,main){
     }
     const xhr=new XMLHttpRequest();
     xhr.open('POST',IIKO_LIVE_ENDPOINT,true);
-    xhr.timeout=60000;
+    xhr.timeout=12000;
     xhr.responseType='text';
     xhr.setRequestHeader('Content-Type','application/json');
     xhr.setRequestHeader('Accept','application/json');
@@ -121,20 +121,66 @@ async function iikoLiveCall(action,extra={}){
 // First try small pages instead of a single 39.8 KB HTTP response.
 // Check counts, offsets and unique IDs. An incomplete catalogue must never
 // be treated as ready for sending cooking acts or transfers.
+// Prefer ONE read-only XHR for the 40 KB iiko catalogue: this browser was
+// spending ~20-25 seconds between successive fetch() body reads despite the
+// server answering in 1-2 seconds. XMLHttpRequest bypasses that stream path.
+// Fall back to smaller validated XHR pages only when the full XHR fails.
+// No fallback, duplication or retry is EVER applied to document uploads.
 async function iikoLiveGetCatalog(){
-  const limit=80,maximum=20000,stores=[];
+  const main=typeof planGuestStored==='function'?planGuestStored():null;
+  if(!main?.deviceId||!/^[0-9a-f]{32}$/i.test(String(main.token||'')))
+    throw Error('Подключите MAIN с сохранённым 32-символьным кодом.');
+  const validFull=(result)=>{
+    if(!Array.isArray(result?.catalog)||!result.catalog.length||
+       !Array.isArray(result?.stores)||!result.stores.length)
+      throw Error('Неполный список складов или номенклатуры iiko.');
+    if(result.count!==undefined&&Number(result.count)!==result.catalog.length)
+      throw Error('Ответ iiko содержит неполное количество номенклатуры.');
+    const ids=new Set();
+    for(const product of result.catalog){
+      if(!product?.id||ids.has(product.id))
+        throw Error('В справочнике iiko найден повторяющийся или пустой ID.');
+      ids.add(product.id);
+    }
+    return result;
+  };
+  iikoLiveStatus('Проверяю справочник iiko одним запросом…');
+  let fullError=null;
+  try{
+    // One fast request with a hard browser timeout, instead of many long
+    // fetch() reads. The full response is read-only and can be retried safely.
+    return validFull(await iikoLiveReadViaXHR('catalog',{},main));
+  }catch(error){
+    fullError=String(error?.message||error);
+    iikoLiveStatus('Полный справочник не прочитан ('+fullError+
+      '). Перехожу на небольшие части…');
+  }
+  const limit=120,maximum=20000,stores=[];
   const products=[],ids=new Set();
   let total=null;
   for(let offset=0;offset<maximum;offset+=limit){
-    const page=await iikoLiveCall('catalog_page',{offset,limit});
-    // Compatibility with old local test fixtures that return full data.
+    let page;
+    try{
+      // XHR first avoids the delayed fetch Response.text() stream. Only on
+      // XHR failure do we use the pre-existing fetch-based read-only fallback.
+      page=await iikoLiveReadViaXHR('catalog_page',{offset,limit},main);
+    }catch(xhrError){
+      try{
+        page=await iikoLiveCall('catalog_page',{offset,limit});
+      }catch(fetchError){
+        throw Error('Не удалось получить часть '+Math.floor(offset/limit+1)+
+          ' справочника iiko. Резервный канал: '+
+          String(fetchError?.message||fetchError)+'.');
+      }
+    }
+    // Compatibility with local fixtures serving the older full response.
     if(offset===0&&page.total===undefined&&Array.isArray(page.catalog)&&Array.isArray(page.stores))
-      return page;
+      return validFull(page);
     if(!Number.isSafeInteger(page.total)||page.total<0||page.total>maximum||
        page.offset!==offset||!Array.isArray(page.catalog))
-      throw Error('Сервер вернул неполную или неверно упорядоченную страницу справочника.');
+      throw Error('Сервер вернул неполную или неверно упорядоченную часть справочника.');
     if(total!==null&&page.total!==total)
-      throw Error('Номенклатура iiko изменилась во время загрузки. Повторите проверку.');
+      throw Error('Справочник iiko изменился во время загрузки. Повторите проверку.');
     total=page.total;
     if(offset===0){
       if(!Array.isArray(page.stores)||!page.stores.length)
@@ -149,12 +195,13 @@ async function iikoLiveGetCatalog(){
       ids.add(product.id);products.push(product);
     }
     if(products.length>total)
-      throw Error('Сервер прислал больше позиций, чем указано в справочнике.');
+      throw Error('Получено больше позиций, чем указано в справочнике iiko.');
     if(products.length===total){
       if(!products.length)throw Error('Справочник iiko пуст.');
       return {ok:true,catalog:products,stores,count:products.length,source:'iikoServer/pages'};
     }
-    iikoLiveStatus('Справочник iiko: загружено '+products.length+' из '+total+' позиций…');
+    iikoLiveStatus('Справочник iiko: загружено '+products.length+
+      ' из '+total+' позиций…');
   }
   throw Error('Не удалось завершить загрузку справочника iiko ('+products.length+
     '/'+(total||'неизвестно')+').');
