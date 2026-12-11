@@ -1,56 +1,96 @@
 const INVOICE_ENDPOINT='https://rgluzdxikpagugpmusbp.supabase.co/functions/v1/stolovaya-iiko-pomogator-invoices';
-let invoiceCatalog=null;
 let invoiceCatalogLoading=false;
+let invoiceKeys=new Set();
 const invoiceSent=new Set();
-const invoiceHash=x=>{let h=2166136261;for(const c of JSON.stringify(x)){h=Math.imul(h^c.charCodeAt(0),16777619)}return (h>>>0).toString(36)};
+function customerInvoiceSourceKeys(){return invoiceKeys;}
+function customerInvoiceStore(){
+ return typeof iikoLiveState!=='undefined'?iikoLiveState.stores.find(x=>/бухара\s*кухня/i.test(x.name)):null;
+}
+function customerInvoiceReady(){
+ const pair=typeof planGuestStored==='function'?planGuestStored():null;
+ return Boolean(pair?.deviceId&&pair?.token&&typeof iikoLiveState!=='undefined'&&
+  iikoLiveState.connected&&iikoLiveState.mainDevice===pair.deviceId&&
+  typeof iikoDraftState!=='undefined'&&iikoDraftState.mappingLoaded&&
+  iikoDraftState.mappingDevice===pair.deviceId&&iikoDraftState.catalogCount&&customerInvoiceStore()&&
+  (!iikoLiveState.catalogIsSubset||[...invoiceKeys].every(k=>iikoLiveState.catalogScopeKeys.has(k))));
+}
+function customerInvoiceLock(buyer,date){
+ const pair=typeof planGuestStored==='function'?planGuestStored():null;
+ return 'pomogator:invoice:v1:'+JSON.stringify([pair?.deviceId||'',date,String(buyer).trim().toLowerCase()]);
+}
+function customerInvoiceLockStatus(key){
+ try{return localStorage.getItem(key)||(invoiceSent.has(key)?'unknown':'');}
+ catch{return invoiceSent.has(key)?'unknown':'';}
+}
 async function customerInvoiceSend(btn,buyer,lines,select){
  const status=document.getElementById('customerInvoicesStatus');
  const pair=typeof planGuestStored==='function'?planGuestStored():null;
- const store=invoiceCatalog?.stores?.find(x=>/бухара\s*кухня/i.test(x.name));
  const date=document.getElementById('prodDocDate')?.value;
- if(!invoiceCatalog){status.textContent='Загружаю справочники iiko. Повторите отправку после загрузки.';void customerInvoiceLoadCatalog();return;}
- // Leave counteragent empty; user selects «Покупатели» manually in iiko.
- const counteragentId=null;
- if(!pair?.deviceId||!pair?.token||!store||!/^\d{4}-\d{2}-\d{2}$/.test(date||'')){status.textContent='Подключите MAIN, проверьте склад Бухара кухня и дату.';return;}
+ if(invoiceCatalogLoading||!customerInvoiceReady()){
+  status.textContent='Сначала завершите проверку склада и номенклатуры iiko.';
+  if(!invoiceCatalogLoading)void customerInvoiceLoadCatalog();
+  return;
+ }
+ const store=customerInvoiceStore();
+ if(!pair?.deviceId||!pair?.token||!store||!/^\d{4}-\d{2}-\d{2}$/.test(date||'')){status.textContent='Проверьте доступ к iiko, склад Бухара кухня и дату.';return;}
  const items=lines.map(x=>{const resolved=typeof iikoDraftResolveProduct==='function'?iikoDraftResolveProduct({name:x.name}):null;return {name:x.name,productId:resolved?.product?.id,amount:x.qty,price:x.price};});
  if(items.some(x=>!x.productId)){status.textContent='Сначала сопоставьте номенклатуру iiko: '+items.filter(x=>!x.productId).map(x=>x.name).slice(0,8).join(', ');return;}
- if(btn.disabled)return;
- if(!confirm('Отправить расходную накладную '+buyer+' в iiko без проведения?\\nКонтрагент не указан.\\nДата: '+date+'\\nПозиций: '+items.length+'.'))return;
+ const lock=customerInvoiceLock(buyer,date);
+ if(btn.disabled||customerInvoiceLockStatus(lock)){status.textContent='Отправка этой накладной уже выполнялась. Проверьте её в iiko.';return;}
+ if(!confirm('Отправить расходную накладную '+buyer+' в iiko без проведения?\nКонтрагент не указан.\nДата: '+date+'\nПозиций: '+items.length+'.'))return;
+ // Record the attempt BEFORE dispatch; a broken response does not imply
+ // the document was not created. Do not retry an uncertain write.
+ try{localStorage.setItem(lock,'unknown');}
+ catch{status.textContent='Не удалось сохранить защиту от повторной отправки. Накладная не отправлена.';return;}
+ invoiceSent.add(lock);
  btn.disabled=true;btn.textContent='Отправляется…';
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);
  try{
-  const res=await fetch(INVOICE_ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json','x-device-id':pair.deviceId,'x-browser-token':pair.token},body:JSON.stringify({action:'upload',document:{type:'outgoingInvoice',status:'NEW',dateIncoming:date+'T16:00:00',storeId:store.id,comment:'Покупатель по плану: '+buyer,items:items.map(({productId,amount,price})=>({productId,amount,price}))}})});
+  const res=await fetch(INVOICE_ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json','x-device-id':pair.deviceId,'x-browser-token':pair.token},signal:controller.signal,body:JSON.stringify({action:'upload',document:{type:'outgoingInvoice',status:'NEW',dateIncoming:date+'T16:00:00',storeId:store.id,comment:'Покупатель по плану: '+buyer,items:items.map(({productId,amount,price})=>({productId,amount,price}))}})});
   const data=await res.json();
-  if(!res.ok||!data.ok)throw Error(data.error||'iiko отклонила запрос');
-  status.textContent='Запрос на отправку накладной '+buyer+' выполнен. Наличие документа проверяет администратор.';
- }catch(e){status.textContent='Ошибка отправки: '+String(e.message||e)+'. Можно повторить запрос.';}
- finally{btn.disabled=false;btn.textContent='Отправить в iiko';}
-
+  if(!res.ok||!data.ok)throw Error(data.error||'iiko не подтвердила запрос');
+  try{localStorage.setItem(lock,'confirmed');}catch{}
+  btn.textContent='Отправлено';
+  status.textContent='Запрос на отправку накладной '+buyer+' подтверждён сервером. Проверьте документ в iiko.';
+ }catch(e){
+  btn.textContent='Проверить в iiko';
+  status.textContent='Результат отправки '+buyer+' не подтверждён: '+String(e.message||e)+'. Проверьте документ в iiko; повторная отправка заблокирована.';
+ }finally{clearTimeout(timer);btn.disabled=true;}
 }
-
-async function customerInvoiceLoadCatalog(){
+async function customerInvoiceLoadCatalog(force=false){
  if(invoiceCatalogLoading)return;
  invoiceCatalogLoading=true;
  const status=document.getElementById('customerInvoicesStatus');
+ let error='';
  try{
   const pair=typeof planGuestStored==='function'?planGuestStored():null;
-  if(!pair?.deviceId||!pair?.token)throw Error('Сначала подключите MAIN');
-  if(status)status.textContent='Загружаю покупателей и склады iiko…';
-  const response=await fetch(INVOICE_ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json','x-device-id':pair.deviceId,'x-browser-token':pair.token},body:JSON.stringify({action:'catalog'})});
-  const data=await response.json();if(!response.ok||!data.ok)throw Error(data.error||'Ошибка получения справочника');
-  invoiceCatalog=data;
-  customerInvoicesPreview();
- }catch(e){if(status)status.textContent='Справочники iiko: '+String(e.message||e);}
- finally{invoiceCatalogLoading=false;}
+  if(!pair?.deviceId||!pair?.token)throw Error('На этом браузере нет сохранённого доступа к iiko');
+  if(status)status.textContent='Проверяю склад Бухара кухня и номенклатуру iiko…';
+  // Counteragent is intentionally blank; do not query the invoice endpoint
+  // for every supplier, guest and employee. Reuse verified shared catalogue.
+  if(typeof iikoLiveEnsureCatalog!=='function')throw Error('Модуль справочника iiko не загружен');
+  if(force&&typeof iikoLiveConnect==='function')await iikoLiveConnect();
+  else await iikoLiveEnsureCatalog();
+  // Another tab may have started a read before invoice names were known.
+  // Refresh only if that completed successfully but lacked the invoice scope.
+  if(!customerInvoiceReady()&&iikoLiveState.connected&&iikoLiveState.catalogIsSubset&&
+     [...invoiceKeys].some(k=>!iikoLiveState.catalogScopeKeys.has(k)))await iikoLiveEnsureCatalog();
+  if(!customerInvoiceReady())throw Error(iikoLiveState.lastCatalogError||iikoDraftState.mappingError||'Не удалось проверить склад или номенклатуру iiko');
+ }catch(e){error=String(e.message||e);}
+ finally{
+  invoiceCatalogLoading=false;
+  customerInvoicesPreview(false);
+  if(error&&status)status.textContent='Справочники iiko: '+error+'. Нажмите «Обновить склад и номенклатуру iiko».';
+ }
 }
 /* Customer invoices: previews and explicit per-buyer send controls. */
-function customerInvoicesPreview(){
+function customerInvoicesPreview(autoLoad=true){
  const status=document.getElementById('customerInvoicesStatus');
  const target=document.getElementById('customerInvoicesResult');
  if(!status||!target)return;
  target.replaceChildren();status.textContent='';
- const load=document.createElement('button');load.type='button';load.textContent='Обновить покупателей и склады из iiko';load.onclick=customerInvoiceLoadCatalog;target.append(load);
- if(!invoiceCatalog&&!invoiceCatalogLoading&&typeof planGuestStored==='function'&&planGuestStored()?.deviceId){void customerInvoiceLoadCatalog();}
- if(invoiceCatalog){const info=document.createElement('p');info.textContent='iiko: '+invoiceCatalog.counteragents.length+' контрагентов, '+invoiceCatalog.stores.length+' складов. Проверьте соответствия номенклатуры перед отправкой.';target.append(info);}
+ const load=document.createElement('button');load.type='button';load.textContent='Обновить склад и номенклатуру iiko';load.onclick=()=>customerInvoiceLoadCatalog(true);load.disabled=invoiceCatalogLoading;target.append(load);
+ invoiceKeys=new Set();
  const ctx=window.productionContext;
  if(!ctx||typeof productionRows==='undefined'||!productionRows.length){
   status.textContent='Сначала загрузите дневной план Excel и выберите лист.';return;
@@ -108,6 +148,9 @@ function customerInvoicesPreview(){
    (invalidQty.length?'Некорректные количества: '+invalidQty.slice(0,6).join('; '):'');
   return;
  }
+ invoiceKeys=new Set(cards.flatMap(c=>c.lines.map(x=>typeof iikoDraftSourceKey==='function'?iikoDraftSourceKey(x.name):'')).filter(Boolean));
+ const ready=customerInvoiceReady()&&!invoiceCatalogLoading;
+ if(ready){const info=document.createElement('p');info.textContent='iiko: склад Бухара кухня проверен. Номенклатура загружена; покупателя выберите вручную в iiko.';target.append(info);}
  for(const {buyer,columns,lines} of cards){
   const details=document.createElement('details');
   details.className='card';
@@ -127,7 +170,10 @@ function customerInvoicesPreview(){
   }
   const btn=document.createElement('button');
   btn.type='button';btn.textContent='Отправить в iiko';
-  btn.disabled=false;
+  const lock=customerInvoiceLock(buyer,document.getElementById('prodDocDate')?.value);
+  const lockState=customerInvoiceLockStatus(lock);
+  btn.disabled=!ready||Boolean(lockState);
+  if(lockState)btn.textContent=lockState==='confirmed'?'Отправлено':'Проверить в iiko';
   btn.title='Создать непроведённую накладную без контрагента — выбрать в iiko вручную';
   btn.style.cssText='background:#0878d9;color:white;border:0;border-radius:8px;padding:12px 16px;font-weight:600;cursor:pointer';
   btn.onclick=e=>{e.preventDefault();e.stopPropagation();customerInvoiceSend(btn,buyer,lines,details.querySelector('select'));};
@@ -154,5 +200,6 @@ function customerInvoicesPreview(){
  const med='Каждый столбец — отдельная накладная, кроме объединённого «Гранд Капитал».';
  status.textContent='Сформировано '+cards.length+' накладных для проверки. '+med+
   (unrecognized.length?' Неопознанные заголовки: '+unrecognized.join(', ')+'.':'')+
-  (invoiceCatalog?' Контрагент не заполняется; выберите «Покупатели» вручную в iiko. Название из столбца — в комментарии. Проверьте сопоставление блюд.':' Сначала загрузите справочники iiko для включения кнопок.');
+  (ready?' Контрагент не заполняется; выберите «Покупатели» вручную в iiko. Название из столбца — в комментарии. Проверьте сопоставление блюд.':invoiceCatalogLoading?' Проверяю склад и номенклатуру iiko…':' Сначала загрузите склад и номенклатуру iiko.');
+ if(autoLoad&&cards.length&&!ready&&!invoiceCatalogLoading&&typeof planGuestStored==='function'&&planGuestStored()?.deviceId)void customerInvoiceLoadCatalog();
 }
