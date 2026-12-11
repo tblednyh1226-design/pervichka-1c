@@ -13,7 +13,7 @@ function iikoLiveStatus(text,isError=false){
 // created a document even when the response cannot be read.
 // Read-only catalogue transport: small pages via POST. The upload action
 // always uses its original single request, never a fallback or automatic retry.
-function iikoLiveReadViaXHR(action,extra,main){
+function iikoLiveReadViaXHR(action,extra,main,timeoutMs=12000){
   return new Promise((resolve,reject)=>{
     if(typeof XMLHttpRequest==='undefined'){
       reject(Error('Резервный HTTP-транспорт недоступен в этом браузере.'));
@@ -21,7 +21,7 @@ function iikoLiveReadViaXHR(action,extra,main){
     }
     const xhr=new XMLHttpRequest();
     xhr.open('POST',IIKO_LIVE_ENDPOINT,true);
-    xhr.timeout=12000;
+    xhr.timeout=Math.max(1000,Math.min(12000,Number(timeoutMs)||12000));
     xhr.responseType='text';
     xhr.setRequestHeader('Content-Type','application/json');
     xhr.setRequestHeader('Accept','application/json');
@@ -53,10 +53,12 @@ async function iikoLiveCall(action,extra={}){
   if(!main?.deviceId||!/^[0-9a-f]{32}$/i.test(String(main.token||'')))
     throw Error('Подключите MAIN с сохранённым 32-символьным кодом.');
   const readonly=action==='catalog'||action==='catalog_page';
-  const attempts=readonly?2:1;
+  // Catalog page XHR has already failed before this fetch fallback.
+  // Retrying the same slow browser stream again causes prolonged hangs.
+  const attempts=action==='catalog_page'?1:readonly?2:1;
   for(let attempt=0;attempt<attempts;attempt++){
     const controller=new AbortController();
-    const timeout=setTimeout(()=>controller.abort(),90000);
+    const timeout=setTimeout(()=>controller.abort(),readonly?8500:90000);
     try{
       const response=await fetch(IIKO_LIVE_ENDPOINT,{
         method:'POST',cache:'no-store',redirect:'error',
@@ -69,7 +71,7 @@ async function iikoLiveCall(action,extra={}){
       try{
         raw=await response.text();
       }catch(e){
-        if(readonly){
+        if(readonly&&action!=='catalog_page'){
           try{return await iikoLiveReadViaXHR(action,extra,main)}
           catch(x){
             const error=new Error('Не удалось получить тело ответа iiko (HTTP '+
@@ -88,7 +90,7 @@ async function iikoLiveCall(action,extra={}){
       }catch(e){
         const error=new Error('iiko вернула нечитаемый JSON (HTTP '+
           response.status+', тип '+contentType+', размер '+raw.length+').');
-        if(readonly){
+        if(readonly&&action!=='catalog_page'){
           try{return await iikoLiveReadViaXHR(action,extra,main)}
           catch(x){error.message+=' Резервный запрос: '+String(x?.message||x)}
         }
@@ -155,17 +157,25 @@ async function iikoLiveGetCatalog(){
     iikoLiveStatus('Полный справочник не прочитан ('+fullError+
       '). Перехожу на небольшие части…');
   }
+  // Bound the entire read-only fallback. If the browser/network keeps
+  // dropping responses, stop with an actionable error instead of spinning.
+  const deadline=Date.now()+45000;
   const limit=120,maximum=20000,stores=[];
   const products=[],ids=new Set();
   let total=null;
   for(let offset=0;offset<maximum;offset+=limit){
+    if(Date.now()>=deadline)
+      throw Error('Превышено время проверки справочника iiko. Попробуйте обновить подключение. Записи в iiko не менялись.');
     let page;
     try{
       // XHR first avoids the delayed fetch Response.text() stream. Only on
       // XHR failure do we use the pre-existing fetch-based read-only fallback.
-      page=await iikoLiveReadViaXHR('catalog_page',{offset,limit},main);
+      page=await iikoLiveReadViaXHR('catalog_page',{offset,limit},main,
+        Math.min(12000,Math.max(1000,deadline-Date.now())));
     }catch(xhrError){
       try{
+        if(Date.now()>=deadline)
+          throw Error('Время ожидания справочника истекло.');
         page=await iikoLiveCall('catalog_page',{offset,limit});
       }catch(fetchError){
         throw Error('Не удалось получить часть '+Math.floor(offset/limit+1)+
