@@ -51,10 +51,10 @@ const localStorage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),
 let network={catalog:0,mappings:0,writes:0};
 const fetch=async (_url,options)=>{
  const body=JSON.parse(options.body);
- if(body.action!=='catalog'){network.writes++;throw Error('Document POST not permitted by this test')}
+ if(body.action!=='catalog_page'){network.writes++;throw Error('Document POST not permitted by this test')}
  network.catalog++;
  return {ok:true,status:200,headers:{get:()=> 'application/json'},
-  text:async()=>JSON.stringify({ok:true,catalog,stores})};
+  text:async()=>JSON.stringify({ok:true,catalog,stores,offset:body.offset||0,total:catalog.length})};
 };
 const planGuestFetch=async (action,payload)=>{
  if(action==='iiko_map_list'){network.mappings++;return {mappings:mapping}}
