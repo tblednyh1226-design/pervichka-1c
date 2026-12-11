@@ -98,7 +98,7 @@ function iikoDraftLoadMappings(){
   if(!deviceId||!/^[0-9a-f]{32}$/i.test(token)){
     iikoDraftState.mappingLoading=false;
     iikoDraftState.mappings=new Map();
-    iikoDraftState.mappingError='Нет сохранённой привязки MAIN в этом браузере. Для доступа к ранее сохранённым соответствиям используйте прежний код MAIN. Компьютер MAIN при этом может быть выключен.';
+    iikoDraftState.mappingError='На этом браузере ещё не настроено подключение iiko. Общие соответствия сохранены на сервере и станут доступны после настройки администратором.';
     iikoDraftRenderSaved();
     iikoDraftAutoCheck();
     if(typeof transferRender==='function'&&typeof productionDocuments!=='undefined'&&productionDocuments.length)
@@ -201,7 +201,7 @@ async function iikoDraftSaveEditedMapping(){
   if(!key||!product){if(status)status.textContent='Выберите блюдо iiko.';return;}
   if(product.type&&!['DISH','PREPARED'].includes(String(product.type).toUpperCase())&&
     !window.confirm('Это не блюдо или заготовка. Всё равно сохранить?'))return;
-  if(status)status.textContent='Сохраняю изменение на MAIN…';
+  if(status)status.textContent='Сохраняю соответствие на сервере…';
   try{
     await iikoDraftSaveMapping(key,product);
     iikoDraftState.editingMapping='';
@@ -275,7 +275,7 @@ async function iikoDraftSaveMapping(sourceName,product){
  if(!product?.id)throw Error('У выбранной номенклатуры iiko отсутствует ID');
  const device=typeof planGuestStored==='function'?planGuestStored():null;
  if(!device?.deviceId||!device?.token)
-   throw Error('Сначала подключите MAIN, чтобы запоминать соответствия на всех устройствах');
+   throw Error('На этом браузере не настроен доступ к общим соответствиям iiko');
  if(!iikoDraftState.mappingLoaded||iikoDraftState.mappingDevice!==device.deviceId)
    await iikoDraftLoadMappings();
  if(!iikoDraftState.mappingLoaded||iikoDraftState.mappingDevice!==device.deviceId)
@@ -306,7 +306,7 @@ async function iikoDraftSaveChoice(index){
     if(!window.confirm('Вы выбрали позицию типа '+product.type+
       ' — это не готовое блюдо/заготовка. Сохранить соответствие?'))return;
   }
-  if(status)status.textContent='Сохраняю соответствие в общем справочнике MAIN…';
+  if(status)status.textContent='Сохраняю соответствие в общем справочнике iiko…';
   try{
     await iikoDraftSaveMapping(issue.name,product);
     if(status)status.textContent='Соответствие сохранено и применяется к обоим видам документов.';
