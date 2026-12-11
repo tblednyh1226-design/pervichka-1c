@@ -28,7 +28,7 @@ const docs=items.map((name,i)=>({date:'12.12Сб',source:sources[i],target:targe
 // correspondences; the earlier five-item smoke test missed this scale.
 for(let i=0;i<34;i++)docs[i%5].items.push({name:extraItems[i],quantity:1,weight:'100гр'});
 const errs=[],calls=[];
-let rejectFullCatalog=false;
+let rejectFullCatalog=false, rejectAllCatalog=false;
 (async()=>{
 const browser=await chromium.launch({
  executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',
@@ -53,11 +53,13 @@ try{
      else output={ok:false,error:'Non-read action prohibited'};
    }else if(/\/stolovaya-iiko-pomogator-drafts$/.test(url)&&data.action==='catalog_page'){
      const offset=Number(data.offset||0),limit=Number(data.limit||80);
-     output={ok:true,catalog:catalog.slice(offset,offset+limit),
-       stores:offset===0?stores:[],offset,limit,total:catalog.length,
-       hasMore:offset+limit<catalog.length};
+     output=rejectAllCatalog?{ok:false,error:'Read-only iiko catalogue deliberately unavailable'}:
+       {ok:true,catalog:catalog.slice(offset,offset+limit),
+        stores:offset===0?stores:[],offset,limit,total:catalog.length,
+        hasMore:offset+limit<catalog.length};
    }else if(/\/stolovaya-iiko-pomogator-drafts$/.test(url)&&data.action==='catalog'){
-     output=rejectFullCatalog?{ok:false,error:'Full catalogue XHR deliberately unavailable'}:
+     output=rejectAllCatalog?{ok:false,error:'Read-only iiko catalogue deliberately unavailable'}:
+       rejectFullCatalog?{ok:false,error:'Full catalogue XHR deliberately unavailable'}:
        {ok:true,catalog,stores,count:catalog.length};
    }else{
      output={ok:false,error:'Unexpected operation, writes prohibited'};
@@ -126,6 +128,24 @@ try{
    'Do not reload mappings already fetched by the first connect');
  assert.equal(calls.filter(x=>x.action==='catalog_page').length,2,
    '176 items should fall back to two 120-item XHR pages');
+ // If the server temporarily rejects every read-only catalogue request,
+ // the UI must stop its progress state and allow a deliberate retry.
+ rejectAllCatalog=true;
+ await page.evaluate(()=>transferConnect(false));
+ const errorState=await page.evaluate(()=>({
+   busy:transferLive.busy,connected:transferLive.connected,
+   message:document.getElementById('prodLiveStatus')?.textContent,
+   disabled:productionDocuments.map((_,i)=>document.getElementById('transferSend-'+i)?.disabled)
+ }));
+ assert.equal(errorState.busy,false,'Failed connection must clear progress state');
+ assert.equal(errorState.connected,false);
+ assert.ok(errorState.disabled.every(Boolean),'No send allowed with unverified catalogue');
+ assert.match(errorState.message,/Не удалось|не завершена|Ошибка/);
+ rejectAllCatalog=false;
+ rejectFullCatalog=false;
+ await page.evaluate(()=>transferConnect(false));
+ assert.equal(await page.evaluate(()=>transferLive.connected),true);
+ assert.equal(await page.locator('#transferSend-0').isDisabled(),false);
  // Explicitly show a helpful warning when this browser is paired to a MAIN
  // registration without the previously saved correspondences.
  await page.evaluate(()=>{iikoDraftState.mappings=new Map();transferRender()});
