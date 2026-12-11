@@ -59,7 +59,7 @@ function iikoLiveReadViaXHR(action,extra,main,timeoutMs=12000,endpoint=IIKO_LIVE
 async function iikoLiveCall(action,extra={}){
   const main=typeof planGuestStored==='function'?planGuestStored():null;
   if(!main?.deviceId||!/^[0-9a-f]{32}$/i.test(String(main.token||'')))
-    throw Error('Подключите MAIN с сохранённым 32-символьным кодом.');
+    throw Error('На этом браузере нет действующего разрешения на обмен с iiko. Обратитесь к администратору.');
   const readonly=action==='catalog'||action==='catalog_page';
   // Catalog page XHR has already failed before this fetch fallback.
   // Retrying the same slow browser stream again causes prolonged hangs.
@@ -159,7 +159,7 @@ function iikoLiveCurrentSourceKeys(){
 async function iikoLiveGetCatalog(){
   const main=typeof planGuestStored==='function'?planGuestStored():null;
   if(!main?.deviceId||!/^[0-9a-f]{32}$/i.test(String(main.token||'')))
-    throw Error('Подключите MAIN с сохранённым 32-символьным кодом.');
+    throw Error('На этом браузере нет действующего разрешения на обмен с iiko. Обратитесь к администратору.');
   const validFull=(result)=>{
     if(!Array.isArray(result?.catalog)||!result.catalog.length||
        !Array.isArray(result?.stores)||!result.stores.length)
@@ -460,7 +460,7 @@ async function iikoLiveConnect(){
 async function iikoLiveEnsureCatalog(){
  const pair=typeof planGuestStored==='function'?planGuestStored():null;
  if(!pair?.deviceId||!/^[a-f0-9]{32}$/i.test(String(pair?.token||''))){
-   const explanation='Нет действующего сохранённого кода MAIN для сверки с iiko. Сам файл Excel можно читать вручную, но соответствия и склады требуют подключения к серверу. Если код уже сохранён на другом рабочем устройстве, здесь его нужно подключить.';
+   const explanation='На этом браузере нет сохранённого разрешения на обмен с iiko. Excel можно читать и формировать без подключения. Для сверки и отправки документов доступ должен быть настроен администратором.';
    iikoLiveState.lastCatalogError=explanation;
    iikoLiveStatus(explanation,true);
    if(typeof morningRefreshMatchLabels==='function')morningRefreshMatchLabels();
@@ -550,7 +550,7 @@ function iikoLiveUploadViaRelay(doc){
  const pair=typeof planGuestStored==='function'?planGuestStored():null;
  if(!pair?.deviceId||!/^[0-9a-f]{32}$/i.test(String(pair.token||''))||
     typeof planGuestApi!=='string'||typeof SUPABASE_KEY!=='string')
-   return Promise.reject(Error('Нет действующего кода MAIN для защищённой отправки акта.'));
+   return Promise.reject(Error('На этом браузере не настроено разрешение на отправку в iiko.'));
  return new Promise((resolve,reject)=>{
    if(typeof XMLHttpRequest==='undefined'){
      reject(Error('Браузер не поддерживает отправку через сервер Помогатора.'));return;
