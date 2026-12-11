@@ -11,11 +11,49 @@ function iikoLiveStatus(text,isError=false){
 // Read-only catalogue requests can be retried if a proxy/browser supplies an
 // incomplete or non-JSON body. NEVER retry a document upload: it may have
 // created a document even when the response cannot be read.
+// Read-only catalogue transport: small pages via POST. The upload action
+// always uses its original single request, never a fallback or automatic retry.
+function iikoLiveReadViaXHR(action,extra,main){
+  return new Promise((resolve,reject)=>{
+    if(typeof XMLHttpRequest==='undefined'){
+      reject(Error('Резервный HTTP-транспорт недоступен в этом браузере.'));
+      return;
+    }
+    const xhr=new XMLHttpRequest();
+    xhr.open('POST',IIKO_LIVE_ENDPOINT,true);
+    xhr.timeout=60000;
+    xhr.responseType='text';
+    xhr.setRequestHeader('Content-Type','application/json');
+    xhr.setRequestHeader('Accept','application/json');
+    xhr.setRequestHeader('x-device-id',main.deviceId);
+    xhr.setRequestHeader('x-browser-token',main.token);
+    xhr.onload=()=>{
+      let result;
+      try{result=JSON.parse(String(xhr.responseText||'').replace(/^\uFEFF/,'').trim())}
+      catch(e){
+        reject(Error('Резервный запрос получил повреждённый JSON (HTTP '+
+          xhr.status+', размер '+String(xhr.responseText||'').length+').'));
+        return;
+      }
+      if(!result||!result.ok||xhr.status<200||xhr.status>=300){
+        reject(Error(result?.error||'Резервный запрос iiko вернул HTTP '+xhr.status));
+        return;
+      }
+      resolve(result);
+    };
+    xhr.onerror=()=>reject(Error('Резервное соединение с iiko прервано.'));
+    xhr.ontimeout=()=>reject(Error('Резервное соединение с iiko превысило время ожидания.'));
+    xhr.onabort=()=>reject(Error('Резервное соединение с iiko отменено.'));
+    try{xhr.send(JSON.stringify({action,...extra}))}
+    catch(e){reject(Error('Не удалось запустить резервный запрос: '+String(e?.message||e)))}
+  });
+}
 async function iikoLiveCall(action,extra={}){
   const main=typeof planGuestStored==='function'?planGuestStored():null;
   if(!main?.deviceId||!/^[0-9a-f]{32}$/i.test(String(main.token||'')))
     throw Error('Подключите MAIN с сохранённым 32-символьным кодом.');
-  const attempts=action==='catalog'?2:1;
+  const readonly=action==='catalog'||action==='catalog_page';
+  const attempts=readonly?2:1;
   for(let attempt=0;attempt<attempts;attempt++){
     const controller=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),90000);
@@ -31,42 +69,47 @@ async function iikoLiveCall(action,extra={}){
       try{
         raw=await response.text();
       }catch(e){
-        // No write retries, even for a failed response-body read.
-        const error=new Error('Не удалось прочитать ответ сервера iiko (HTTP '+
-          response.status+'). '+(action==='upload'?'Проверьте, не создан ли акт в iiko.':''));
-        error.catalogRetryable=true;
-        throw error;
+        if(readonly){
+          try{return await iikoLiveReadViaXHR(action,extra,main)}
+          catch(x){
+            const error=new Error('Не удалось получить тело ответа iiko (HTTP '+
+              response.status+'); резервный способ тоже не сработал: '+
+              String(x?.message||x));
+            error.catalogRetryable=true;
+            throw error;
+          }
+        }
+        throw Error('Результат отправки в iiko не подтверждён: ошибка чтения HTTP '+
+          response.status+'. Проверьте документ в iiko до повторной попытки.');
       }
       let result;
       try{
         result=JSON.parse(raw.replace(/^\uFEFF/,'').trim());
       }catch(e){
-        const error=new Error('Помогатор получил нечитаемый ответ от сервера подключения iiko: HTTP '+
-          response.status+', тип '+contentType+', размер '+raw.length+' символов. '+
-          'Ответ не является корректным JSON. '+
-          (action==='upload'?'Не повторяйте выгрузку без проверки документа в iiko.':
-          'Проверьте подключение или сообщите эти данные разработчику.'));
-        error.catalogRetryable=true;
+        const error=new Error('iiko вернула нечитаемый JSON (HTTP '+
+          response.status+', тип '+contentType+', размер '+raw.length+').');
+        if(readonly){
+          try{return await iikoLiveReadViaXHR(action,extra,main)}
+          catch(x){error.message+=' Резервный запрос: '+String(x?.message||x)}
+        }
+        error.catalogRetryable=readonly;
         throw error;
       }
       if(!result||typeof result!=='object'||!result.ok){
         throw Error(result?.error||'Ошибка соединения с сервером iiko (HTTP '+response.status+')');
       }
-      if(!response.ok){
+      if(!response.ok)
         throw Error(result.error||'Сервер подключения iiko вернул HTTP '+response.status);
-      }
       return result;
     }catch(e){
       if(e?.name==='AbortError'){
-        const error=new Error(action==='upload'?
-          'Результат отправки неизвестен: истекло время ожидания. Проверьте акт в iiko перед повтором.':
-          'Превышено время ожидания справочника iiko.');
-        error.catalogRetryable=action==='catalog';
+        const error=new Error(readonly?'Превышено время ожидания части справочника iiko.':
+          'Результат отправки неизвестен: истекло время ожидания. Проверьте акт в iiko перед повтором.');
+        error.catalogRetryable=readonly;
         e=error;
       }
-      if(action==='catalog'&&attempt+1<attempts&&
-         (e?.catalogRetryable||e instanceof TypeError)){
-        iikoLiveStatus('Сервер вернул некорректный ответ справочника. Повторяю безопасный запрос чтения…');
+      if(readonly&&attempt+1<attempts&&(e?.catalogRetryable||e instanceof TypeError)){
+        iikoLiveStatus('Ошибка чтения справочника. Повторяю только запрос чтения…');
         await new Promise(resolve=>setTimeout(resolve,500));
         continue;
       }
@@ -75,6 +118,48 @@ async function iikoLiveCall(action,extra={}){
   }
   throw Error('Не удалось получить справочник iiko.');
 }
+// First try small pages instead of a single 39.8 KB HTTP response.
+// Check counts, offsets and unique IDs. An incomplete catalogue must never
+// be treated as ready for sending cooking acts or transfers.
+async function iikoLiveGetCatalog(){
+  const limit=80,maximum=20000,stores=[];
+  const products=[],ids=new Set();
+  let total=null;
+  for(let offset=0;offset<maximum;offset+=limit){
+    const page=await iikoLiveCall('catalog_page',{offset,limit});
+    // Compatibility with old local test fixtures that return full data.
+    if(offset===0&&page.total===undefined&&Array.isArray(page.catalog)&&Array.isArray(page.stores))
+      return page;
+    if(!Number.isSafeInteger(page.total)||page.total<0||page.total>maximum||
+       page.offset!==offset||!Array.isArray(page.catalog))
+      throw Error('Сервер вернул неполную или неверно упорядоченную страницу справочника.');
+    if(total!==null&&page.total!==total)
+      throw Error('Номенклатура iiko изменилась во время загрузки. Повторите проверку.');
+    total=page.total;
+    if(offset===0){
+      if(!Array.isArray(page.stores)||!page.stores.length)
+        throw Error('В первой части справочника не найдены склады iiko.');
+      stores.push(...page.stores);
+    }
+    if(!page.catalog.length&&offset<total)
+      throw Error('Сервер вернул пустую часть справочника iiko.');
+    for(const product of page.catalog){
+      if(!product?.id||ids.has(product.id))
+        throw Error('Повторяющийся или пустой ID в частях справочника iiko.');
+      ids.add(product.id);products.push(product);
+    }
+    if(products.length>total)
+      throw Error('Сервер прислал больше позиций, чем указано в справочнике.');
+    if(products.length===total){
+      if(!products.length)throw Error('Справочник iiko пуст.');
+      return {ok:true,catalog:products,stores,count:products.length,source:'iikoServer/pages'};
+    }
+    iikoLiveStatus('Справочник iiko: загружено '+products.length+' из '+total+' позиций…');
+  }
+  throw Error('Не удалось завершить загрузку справочника iiko ('+products.length+
+    '/'+(total||'неизвестно')+').');
+}
+
 function iikoLiveSelectedStore(id){
   const el=document.getElementById(id);
   return String(el?.value||'');
@@ -132,7 +217,7 @@ async function iikoLiveConnect(){
   if(btn)btn.disabled=true;
   iikoLiveStatus('Подключаюсь к iikoServer, загружаю номенклатуру и склады…');
   try{
-    const result=await iikoLiveCall('catalog');
+    const result=await iikoLiveGetCatalog();
     if(!result.catalog?.length||!result.stores?.length)throw Error('iiko не вернула номенклатуру или список складов');
     iikoLiveSetCatalog(result.catalog);
     iikoLiveState.stores=result.stores;
