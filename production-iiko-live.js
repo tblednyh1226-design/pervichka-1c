@@ -13,14 +13,18 @@ function iikoLiveStatus(text,isError=false){
 // created a document even when the response cannot be read.
 // Read-only catalogue transport: small pages via POST. The upload action
 // always uses its original single request, never a fallback or automatic retry.
-function iikoLiveReadViaXHR(action,extra,main,timeoutMs=12000){
+function iikoLiveReadViaXHR(action,extra,main,timeoutMs=12000,endpoint=IIKO_LIVE_ENDPOINT){
   return new Promise((resolve,reject)=>{
     if(typeof XMLHttpRequest==='undefined'){
       reject(Error('Резервный HTTP-транспорт недоступен в этом браузере.'));
       return;
     }
     const xhr=new XMLHttpRequest();
-    xhr.open('POST',IIKO_LIVE_ENDPOINT,true);
+    xhr.open('POST',endpoint,true);
+    // The guest relay is accessed through the existing authenticated POM
+    // project. Never send these credentials to an arbitrary endpoint.
+    if(endpoint===((typeof planGuestApi==='string')?planGuestApi:null)&&
+       typeof SUPABASE_KEY==='string')xhr.setRequestHeader('apikey',SUPABASE_KEY);
     xhr.timeout=Math.max(1000,Math.min(12000,Number(timeoutMs)||12000));
     xhr.responseType='text';
     xhr.setRequestHeader('Content-Type','application/json');
@@ -148,6 +152,48 @@ async function iikoLiveGetCatalog(){
     }
     return result;
   };
+  // Transfers: the worker's Yandex Browser reads HTTP 200 headers from the
+  // iiko domain, but cannot reliably read the body. Prefer a short response
+  // through the Pomogator project, which already serves saved correspondences.
+  // The relay verifies the MAIN token and the current LIVE iiko catalogue,
+  // then returns ONLY IDs used by the current Excel + plausible name matches.
+  const sourceKeys=new Set();
+  if(typeof productionDocuments!=='undefined'&&Array.isArray(productionDocuments)&&
+     typeof iikoDraftSourceKey==='function'){
+    for(const doc of productionDocuments)
+      for(const item of doc?.items||[]){
+        if(!(Number(item.quantity)>0))continue;
+        const key=iikoDraftSourceKey(item.name);
+        if(key)sourceKeys.add(key);
+      }
+  }
+  if(sourceKeys.size&&typeof planGuestApi==='string'){
+    try{
+      iikoLiveStatus('Проверяю блюда текущего Excel через сервер Помогатора…');
+      const relayed=await iikoLiveReadViaXHR('iiko_catalog_bridge',
+        {source_keys:[...sourceKeys]},main,16000,planGuestApi);
+      if(relayed.format!=='rows-v1'||!Array.isArray(relayed.catalog)||
+         !Array.isArray(relayed.stores))
+        throw Error('Сервер Помогатора вернул неверный формат справочника.');
+      const converted={ok:true,source:'iikoServer/pomogator-bridge',
+        count:relayed.count,
+        catalog:relayed.catalog.map(row=>{
+          if(!Array.isArray(row)||row.length!==4)
+            throw Error('Некорректная запись блюда на сервере Помогатора.');
+          return {id:row[0],name:row[1],article:row[2],type:row[3]};
+        }),
+        stores:relayed.stores.map(row=>{
+          if(!Array.isArray(row)||row.length!==3)
+            throw Error('Некорректная запись склада на сервере Помогатора.');
+          return {id:row[0],name:row[1],code:row[2]};
+        })
+      };
+      return validFull(converted);
+    }catch(error){
+      iikoLiveStatus('Канал Помогатора временно недоступен: '+
+        String(error?.message||error)+'. Проверяю прямое подключение…');
+    }
+  }
   // Primary path: one compact response with all IDs, names, articles, types
   // and stores. It avoids the second page that times out in Yandex Browser.
   // Validate the entire result before exposing any item to sending logic.
