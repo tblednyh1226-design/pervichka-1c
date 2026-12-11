@@ -13,14 +13,19 @@ const uuid=n=>String(n).padStart(8,'0')+'-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const items=['Котлета куриная','Блинчик с творогом','Борщ','Булочка для бургера','Салат овощной'];
 const sources=['Правда кухня','Бухара кухня','Бухара кухня','Бухара кухня','Бухара кухня'];
 const targets=['Бухара кухня','Бухара раздача','ЭТМ','Модуль','Рэдмонд'];
-const catalog=items.map((name,i)=>({name,id:uuid(20+i),article:'SKU'+i,type:'DISH'}));
+const extraItems=Array.from({length:51},(_,i)=>'Дополнительное блюдо '+(i+1));
+const allItems=[...items,...extraItems];
+const catalog=allItems.map((name,i)=>({name,id:uuid(20+i),article:'SKU'+i,type:'DISH'}));
 const names=['Правда кухня','Бухара кухня','Бухара раздача','ЭТМ','Модуль','Редмонд'];
 const stores=names.map((name,i)=>({name,id:uuid(50+i)}));
-const mapping=items.map((name,i)=>({
+const mapping=allItems.map((name,i)=>({
  source_key:name.toLowerCase(),target_name:name,target_id:uuid(20+i),target_article:'SKU'+i
 }));
 const docs=items.map((name,i)=>({date:'12.12Сб',source:sources[i],target:targets[i],
  items:[{name,quantity:i+5,weight:'100гр'}]}));
+// Five actual transfer documents can contain 39 items with 56 saved
+// correspondences; the earlier five-item smoke test missed this scale.
+for(let i=0;i<34;i++)docs[i%5].items.push({name:extraItems[i],quantity:1,weight:'100гр'});
 const errs=[],calls=[];
 (async()=>{
 const browser=await chromium.launch({
@@ -83,7 +88,7 @@ try{
    htmlErrors:document.getElementById('prodLiveStatus')?.textContent
  }));
  assert.equal(state.connected,true);
- assert.equal(state.mappingCount,5);
+ assert.equal(state.mappingCount,56);
  assert.deepEqual(state.ready,[true,true,true,true,true],'Every transfer must become ready');
  assert.deepEqual(state.disabled,[false,false,false,false,false],'Real buttons must be enabled');
  assert.match(state.summary,/Готово к отправке: 5 из 5/);
@@ -91,7 +96,21 @@ try{
  assert.equal(calls.filter(x=>x.action==='catalog').length,1);
  assert.ok(calls.filter(x=>x.action==='iiko_map_list').length>=1);
  const fingerprint=await page.locator('#transferDiagnosticStatus').innerText();
- assert.match(fingerprint,/подтверждённые соответствия этого MAIN: 5/);
+ assert.match(fingerprint,/подтверждённые соответствия этого MAIN: 56/);
+ // The manual iiko refresh must NOT invalidate an already verified mapping
+ // snapshot and issue a second redundant iiko_map_list request.
+ const mappingCallsBefore=calls.filter(x=>x.action==='iiko_map_list').length;
+ await page.evaluate(()=>transferConnect(false));
+ await page.waitForFunction(()=>transferLive.busy===false,null,{timeout:35000});
+ const afterManualRefresh=await page.evaluate(()=>({
+   verified:iikoDraftState.mappingLoaded,
+   ready:productionDocuments.every((doc,i)=>!transferDisabledReason(doc,i,transferLockKey(doc,i))),
+   enabled:productionDocuments.every((_,i)=>document.getElementById('transferSend-'+i)?.disabled===false)
+ }));
+ assert.ok(afterManualRefresh.verified&&afterManualRefresh.ready&&afterManualRefresh.enabled,
+   'Manual catalogue refresh must keep all verified transfer buttons active');
+ assert.equal(calls.filter(x=>x.action==='iiko_map_list').length,mappingCallsBefore,
+   'Do not reload mappings already fetched by the first connect');
  // Explicitly show a helpful warning when this browser is paired to a MAIN
  // registration without the previously saved correspondences.
  await page.evaluate(()=>{iikoDraftState.mappings=new Map();transferRender()});
