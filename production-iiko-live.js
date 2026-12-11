@@ -181,75 +181,75 @@ async function iikoLiveGetCatalog(){
   // then returns ONLY IDs used by the current Excel + plausible name matches.
   const sourceKeys=iikoLiveCurrentSourceKeys();
   if(sourceKeys.size&&typeof planGuestApi==='string'){
-    try{
-      iikoLiveStatus('Проверяю блюда текущего Excel через сервер Помогатора…');
-      const relayed=await iikoLiveReadViaXHR('iiko_catalog_bridge',
-        {source_keys:[...sourceKeys]},main,16000,planGuestApi);
-      if(relayed.format!=='rows-v1'||!Array.isArray(relayed.catalog)||
-         !Array.isArray(relayed.stores))
-        throw Error('Сервер Помогатора вернул неверный формат справочника.');
-      const converted={ok:true,source:'iikoServer/pomogator-bridge',
-        count:relayed.count,
-        catalog:relayed.catalog.map(row=>{
-          if(!Array.isArray(row)||row.length!==4)
-            throw Error('Некорректная запись блюда на сервере Помогатора.');
-          return {id:row[0],name:row[1],article:row[2],type:row[3]};
-        }),
-        stores:relayed.stores.map(row=>{
-          if(!Array.isArray(row)||row.length!==3)
-            throw Error('Некорректная запись склада на сервере Помогатора.');
-          return {id:row[0],name:row[1],code:row[2]};
-        })
-      };
-      return validFull(converted);
-    }catch(error){
-      iikoLiveStatus('Полный ответ не прочитан: '+String(error?.message||error)+
-        '. Получаю маленькие части справочника через Помогатор…');
-      // When a browser receives HTTP 200 but loses a 6 KB response body,
-      // use 12-row (~1 KB) pages from the SAME authenticated relay.
-      const pages=[],ids=new Set(),stores=[];
-      const limit=12,max=20000;
-      let total=null;
-      try{
-        for(let offset=0;offset<max;offset+=limit){
-          const page=await iikoLiveReadViaXHR('iiko_catalog_bridge',{
-            source_keys:[...sourceKeys],page:true,offset,limit
-          },main,8000,planGuestApi);
-          if(page.format!=='rows-v1'||!Array.isArray(page.catalog)||
-             !Number.isSafeInteger(page.total)||page.total<1||
-             page.total>max||page.offset!==offset)
-            throw Error('Ошибка порядка или количества страниц справочника');
-          if(total!==null&&total!==page.total)
-            throw Error('Справочник изменился во время проверки');
-          total=page.total;
-          if(offset===0){
-            if(!Array.isArray(page.stores)||!page.stores.length)
-              throw Error('Не получен список складов iiko');
-            for(const row of page.stores){
-              if(!Array.isArray(row)||row.length!==3)
-                throw Error('Некорректная запись склада');
-              stores.push({id:row[0],name:row[1],code:row[2]});
-            }
+    // Start with tiny responses: server logs show successful fast requests,
+    // but some browsers fail to receive larger response bodies. Retry only
+    // individual READ requests, never the document submission.
+    const source_keys=[...sourceKeys],max=20000,limit=6;
+    const deadline=Date.now()+55000;
+    const pageRead=async(offset)=>{
+      const extra={source_keys,page:true,offset,limit};
+      let lastError;
+      for(let attempt=0;attempt<3;attempt++){
+        const remaining=deadline-Date.now();
+        if(remaining<1000)throw Error('Истекло время проверки через Помогатор');
+        try{
+          if(attempt!==1){
+            return await iikoLiveReadViaXHR('iiko_catalog_bridge',extra,main,
+              Math.min(6500,remaining),planGuestApi);
           }
-          if(!page.catalog.length)throw Error('Получена пустая часть справочника');
-          for(const row of page.catalog){
-            if(!Array.isArray(row)||row.length!==4||!row[0]||ids.has(row[0]))
-              throw Error('Пустой или повторяющийся ID блюда');
-            ids.add(row[0]);pages.push({id:row[0],name:row[1],article:row[2],type:row[3]});
-          }
-          if(pages.length>total)throw Error('Получено слишком много позиций');
-          if(pages.length===total){
-            return validFull({ok:true,source:'iikoServer/pomogator-bridge',
-              catalog:pages,stores,count:pages.length});
-          }
-          iikoLiveStatus('Через Помогатор проверено '+pages.length+' из '+total+' блюд iiko…');
-        }
-        throw Error('Превышен допустимый размер справочника');
-      }catch(pageError){
-        iikoLiveStatus('Не удалось получить справочник даже частями: '+
-          String(pageError?.message||pageError)+
-          '. Проверяю резервный прямой канал…');
+          const ac=new AbortController();
+          const timer=setTimeout(()=>ac.abort(),Math.min(6500,remaining));
+          try{
+            const headers={'Content-Type':'application/json','Accept':'application/json',
+              'x-device-id':main.deviceId,'x-browser-token':main.token};
+            if(typeof SUPABASE_KEY==='string')headers.apikey=SUPABASE_KEY;
+            const response=await fetch(planGuestApi,{method:'POST',cache:'no-store',
+              headers,body:JSON.stringify({action:'iiko_catalog_bridge',...extra}),signal:ac.signal});
+            const data=await response.json();
+            if(!response.ok||!data?.ok)throw Error(data?.error||'HTTP '+response.status);
+            return data;
+          }finally{clearTimeout(timer)}
+        }catch(error){lastError=error}
       }
+      throw Error('Не получена часть '+(Math.floor(offset/limit)+1)+': '+String(lastError?.message||lastError));
+    };
+    try{
+      iikoLiveStatus('Проверяю блюда Excel через Помогатор небольшими частями…');
+      const first=await pageRead(0);
+      const total=first.total;
+      if(!Number.isSafeInteger(total)||total<1||total>max||
+         !Array.isArray(first.stores)||!first.stores.length)
+        throw Error('Не получено количество блюд или склады iiko');
+      const stores=first.stores.map(row=>{
+        if(!Array.isArray(row)||row.length!==3||!row[0])throw Error('Некорректная запись склада');
+        return {id:row[0],name:row[1],code:row[2]};
+      });
+      const pages=[],ids=new Set();
+      const append=(page,offset)=>{
+        if(page.format!=='rows-v1'||page.total!==total||page.offset!==offset||
+           !Array.isArray(page.catalog)||page.catalog.length!==Math.min(limit,total-offset))
+          throw Error('Неполная или неверная часть справочника iiko');
+        for(const row of page.catalog){
+          if(!Array.isArray(row)||row.length!==4||!row[0]||ids.has(row[0]))
+            throw Error('Пустой или повторяющийся ID блюда');
+          ids.add(row[0]);pages.push({id:row[0],name:row[1],article:row[2],type:row[3]});
+        }
+      };
+      append(first,0);
+      // A stalled page no longer discards successful neighbouring pages.
+      // Limit concurrency to three read-only requests.
+      for(let offset=limit;offset<total;offset+=limit*3){
+        const offsets=[offset,offset+limit,offset+limit*2].filter(n=>n<total);
+        const batch=await Promise.all(offsets.map(pageRead));
+        batch.forEach((page,i)=>append(page,offsets[i]));
+        iikoLiveStatus('Через Помогатор проверено '+pages.length+' из '+total+' блюд iiko…');
+      }
+      if(pages.length!==total)throw Error('Справочник получен не полностью');
+      return validFull({ok:true,source:'iikoServer/pomogator-bridge',
+        catalog:pages,stores,count:total});
+    }catch(error){
+      iikoLiveStatus('Проверка через Помогатор: '+String(error?.message||error)+
+        '. Проверяю резервный прямой канал…');
     }
   }
   // Primary path: one compact response with all IDs, names, articles, types
@@ -294,7 +294,7 @@ async function iikoLiveGetCatalog(){
   // Bound the entire read-only fallback. If the browser/network keeps
   // dropping responses, stop with an actionable error instead of spinning.
   const deadline=Date.now()+45000;
-  const limit=120,maximum=20000,stores=[];
+  const limit=24,maximum=20000,stores=[];
   const products=[],ids=new Set();
   let total=null;
   for(let offset=0;offset<maximum;offset+=limit){
