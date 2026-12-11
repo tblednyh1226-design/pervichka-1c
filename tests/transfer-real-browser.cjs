@@ -53,9 +53,12 @@ try{
      else if(data.action==='iiko_catalog_bridge'){
        output=(rejectRelayCatalog||rejectAllCatalog)?
          {ok:false,error:'Read-only relay deliberately unavailable'}:
-         {ok:true,format:'rows-v1',count:56,source:'iikoServer/pomogator-bridge',
-          catalog:catalog.slice(0,56).map(p=>[p.id,p.name,p.article,p.type]),
-          stores:stores.map(p=>[p.id,p.name,''])};
+         (()=>{const requested=new Set(data.source_keys||[]);
+           const chosen=catalog.filter((p,i)=>i<56||requested.has(p.name.toLowerCase()));
+           return {ok:true,format:'rows-v1',count:chosen.length,source:'iikoServer/pomogator-bridge',
+             catalog:chosen.map(p=>[p.id,p.name,p.article,p.type]),
+             stores:stores.map(p=>[p.id,p.name,''])};
+         })();
      }else output={ok:false,error:'Non-read action prohibited'};
    }else if(/\/stolovaya-iiko-pomogator-drafts$/.test(url)&&data.action==='catalog_compact'){
      output=rejectAllCatalog?{ok:false,error:'Read-only iiko catalogue deliberately unavailable'}:
@@ -122,6 +125,46 @@ try{
  assert.ok(calls.filter(x=>x.action==='iiko_map_list').length>=1);
  const fingerprint=await page.locator('#transferDiagnosticStatus').innerText();
  assert.match(fingerprint,/подтверждённые соответствия этого MAIN: 56/);
+ // Opening cooking acts for another date must expand the live catalogue.
+ await page.evaluate(()=>{
+   document.getElementById('productionPanelCooking').hidden=false;
+   document.getElementById('morningDateInput').value='2026-12-13';
+   morningState.result={
+     date:{iso:'2026-12-13',year:'2026',month:'12',day:'13'},
+     sheet:'13.12Вск',selected:{label:'AB'},needsColumn:false,warnings:[],
+     documents:[
+       {warehouse:'Бухара кухня',items:[
+         {name:'Товар iiko 30',quantity:2},
+         {name:'Котлета куриная',quantity:1}
+       ]},
+       {warehouse:'Правда кухня',items:[{name:'Блинчик с творогом',quantity:3}]}
+     ]
+   };
+   morningPrintResult();
+ });
+ await page.waitForFunction(()=>iikoLiveState.connected&&
+   iikoLiveState.catalogScopeKeys.has('товар iiko 30')&&
+   !iikoLiveState.busy&&iikoDraftState.catalogList.some(p=>p.name==='Товар iiko 30'),
+   null,{timeout:35000});
+ const cooking=await page.evaluate(()=>{
+   const table=document.querySelector('#morningPreview .morning-acts-table');
+   const cells=table.querySelector('tbody tr').cells;
+   const matched=[...document.querySelectorAll('[data-morning-match]')]
+     .map(x=>({source:x.dataset.morningMatch,mapped:x.textContent,
+       status:x.dataset.morningState}));
+   return {colCount:cells.length,columnWidth:cells[1].getBoundingClientRect().width,
+     quantityWidth:cells[2].getBoundingClientRect().width,
+     summary:document.getElementById('morningMatchingSummary').textContent,
+     matched,catalogCount:iikoDraftState.catalogCount};
+ });
+ assert.equal(cooking.colCount,3,'Cooking preview must have three columns');
+ assert.ok(cooking.columnWidth>=250,'iiko product name must have readable width');
+ assert.ok(cooking.quantityWidth>=75,'Quantity column must remain readable');
+ assert.equal(cooking.catalogCount,57,'New cooking dish added to scoped live catalogue');
+ assert.ok(cooking.matched.every(m=>m.status==='matched'),JSON.stringify(cooking.matched));
+ assert.match(cooking.summary,/Проверено 3 из 3/);
+ assert.equal(calls.filter(x=>x.action==='iiko_catalog_bridge').length,2,
+   'Changing from transfers to a new cooking day must refresh scoped catalogue');
  // The manual iiko refresh must NOT invalidate an already verified mapping
  // snapshot and issue a second redundant iiko_map_list request.
  const mappingCallsBefore=calls.filter(x=>x.action==='iiko_map_list').length;
