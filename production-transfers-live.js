@@ -148,7 +148,47 @@ function transferMappingCard(entry,index){
    (entry.product&&!open?'<button class="transfer-map-button" type="button" onclick="transferEditMapping('+index+')">Изменить соответствие</button>':'')+
  '</div>';
 }
+// An unresolved network request is NOT missing correspondences.
+// Do not display matching counts or editing controls until both the MAIN
+// mapping list and the live iiko catalogue have been verified.
+function transferMappingReady(){
+ const pair=typeof planGuestStored==='function'?planGuestStored():null;
+ return Boolean(pair?.deviceId&&transferLive.connected&&!transferLive.busy&&
+   typeof iikoDraftState!=='undefined'&&iikoDraftState.mappingLoaded&&
+   !iikoDraftState.mappingLoading&&iikoDraftState.mappingDevice===pair.deviceId&&
+   iikoDraftState.catalogCount>0&&transferLive.catalog.length&&transferLive.stores.length);
+}
+function transferUnverifiedMappingSummary(){
+ const keys=new Set();
+ for(const doc of typeof productionDocuments!=='undefined'?productionDocuments:[]){
+   for(const item of transferAllItems(doc)){
+     const key=iikoDraftSourceKey(item.name);
+     if(key)keys.add(key);
+   }
+ }
+ const state=typeof iikoDraftState!=='undefined'?iikoDraftState:null;
+ const pair=typeof planGuestStored==='function'?planGuestStored():null;
+ const validPair=Boolean(pair?.deviceId&&/^[0-9a-f]{32}$/i.test(String(pair.token||'')));
+ const cached=state?.mappingDevice===pair?.deviceId?state.mappings.size:0;
+ let reason='';
+ if(!validPair)reason='В этом браузере нет сохранённой привязки MAIN. Для доступа к ранее подтверждённым соответствиям используйте прежний код MAIN. Сам компьютер MAIN включать не требуется.';
+ else if(state?.mappingLoading||transferLive.busy)
+   reason='Загружаю и сверяю сохранённые соответствия и номенклатуру iiko…';
+ else if(state?.mappingError)reason=state.mappingError;
+ else if(!state?.mappingLoaded)reason='Сохранённые соответствия ещё не проверены на сервере.';
+ else reason='Справочник iiko не подключён. Нажмите «Обновить склады и номенклатуру iiko».';
+ return '<section id="transferMappingPanel"><h3>Сопоставление номенклатуры iiko</h3>'+
+   '<p><b>В Excel '+keys.size+' различных наименований. Проверка соответствий ещё не завершена.</b></p>'+
+   (cached?'<p class="muted">В памяти '+cached+' ранее загруженных соответствий; повторная проверка не завершена.</p>':'')+
+   '<p class="muted">'+transferEscape(reason)+'</p>'+
+   '<p class="muted">Не сопоставляйте блюда заново, пока загрузка не завершится. Ранее сохранённые соответствия не удалены.</p></section>';
+}
 function transferRenderMappingPanel(){
+ if(!transferMappingReady()){
+   transferLive.mappingEntries=[];
+   transferLive.savedRows=[];
+   return transferUnverifiedMappingSummary();
+ }
  const entries=transferLive.mappingEntries=transferMappingEntries();
  const saved=typeof iikoDraftState!=='undefined'?iikoDraftState.mappings:new Map();
  const matched=entries.filter(x=>x.product).length;
@@ -326,6 +366,14 @@ function transferRowDate(){
  if(typeof productionSyncTransferDate==='function')productionSyncTransferDate();
 }
 function transferDetailItems(doc,di){
+ if(!transferMappingReady()){
+   return '<div class="tablewrap"><table class="nomtable"><thead><tr>'+
+     '<th>Блюдо из Excel</th><th>Количество</th><th>Статус соответствия</th></tr></thead><tbody>'+
+     transferAllItems(doc).map(item=>'<tr><td>'+transferEscape(item.name)+
+       '</td><td class="numeric">'+transferEscape(item.quantity)+
+       '</td><td>Ожидает проверки справочника iiko</td></tr>').join('')+
+     '</tbody></table></div>';
+ }
  return '<div class="tablewrap"><table class="nomtable"><thead><tr>'+
    '<th>Блюдо из Excel</th><th>Количество</th><th>Номенклатура iiko</th></tr></thead><tbody>'+
    transferAllItems(doc).map((item,li)=>{
