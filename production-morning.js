@@ -472,6 +472,7 @@ function morningPrintResult(){
     ' пирогов × 8 = '+morningEscape(convertedPieces)+' кусков. В акты включены куски.</p>':'';
   area.innerHTML='<p>Дата актов: <b>'+r.date.day+'.'+r.date.month+'.'+r.date.year+'</b>. Вкладка: <b>'+morningEscape(r.sheet)+'</b>. Источник количеств — iiko (столбец <b>'+morningEscape(r.selected.label)+'</b>).</p>'+warnings+conversionNote+
     '<p id="morningMatchingSummary" class="muted" role="status"></p>'+
+    '<p id="morningCatalogConnectionStatus" class="muted" role="status">Начинаю проверку блюд и складов iiko…</p>'+
     '<button id="morningRetryCatalogBtn" type="button" hidden onclick="iikoLiveConnect()">Повторить проверку справочника iiko</button>'+cards;
   morningRefreshMatchLabels();
   status.textContent='Предпросмотр готов. Это НЕ документы iiko. Никаких перемещений, расходных и проведения.';
