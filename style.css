@@ -17,11 +17,31 @@
 body.guest-mode .context,body.guest-mode .headright{display:none!important}
 #guestNote{margin:0 0 16px}
 
-/* Production act preview: only dish name and quantity; usable on narrow phones. */
-.tablewrap table.morning-acts-table{width:100%;min-width:0;table-layout:fixed}
-.morning-acts-table th:first-child,.morning-acts-table td:first-child{width:auto;white-space:normal;overflow-wrap:anywhere}
-.morning-acts-table th:nth-child(2),.morning-acts-table td:nth-child(2){width:88px;min-width:0;text-align:right;white-space:nowrap}
-.morning-acts-table td:first-child{min-width:0}
+/* Cooking act preview has THREE columns: source dish, iiko dish and qty.
+   Earlier two-column CSS made the iiko names only 88px wide and squeezed
+   quantity into the remaining space. Keep readable cells and horizontal
+   scrolling on narrower screens rather than shrinking words to fragments. */
+#morningPreview .tablewrap{max-height:520px;overflow:auto;margin-top:12px}
+#morningPreview .tablewrap table.morning-acts-table{width:100%;min-width:750px;table-layout:fixed;font-size:14px;line-height:1.45}
+#morningPreview .morning-acts-table th,#morningPreview .morning-acts-table td{
+  padding:11px 13px;white-space:normal;vertical-align:top;overflow-wrap:break-word;word-break:normal
+}
+#morningPreview .morning-acts-table th:first-child,#morningPreview .morning-acts-table td:first-child{width:43%}
+#morningPreview .morning-acts-table th:nth-child(2),#morningPreview .morning-acts-table td:nth-child(2){
+  width:43%;min-width:0;text-align:left
+}
+#morningPreview .morning-acts-table th:nth-child(3),#morningPreview .morning-acts-table td:nth-child(3){
+  width:14%;min-width:0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums
+}
+#morningPreview .morning-acts-table tbody tr:nth-child(even){background:#f8fafc}
+#morningPreview .morning-acts-table th{background:#f5f8ff;vertical-align:middle}
+#morningPreview .morning-acts-table td[data-morning-state="pending"]{color:#667085}
+#morningPreview .morning-acts-table td[data-morning-state="missing"]{color:#9a3412}
+#morningPreview .morning-acts-table td[data-morning-state="saved"]{color:#475467}
+#morningPreview details{margin:14px 0}
+#morningPreview details>summary{cursor:pointer;padding:9px 0;font-size:16px}
+#morningMatchingSummary{margin:12px 0;line-height:1.5}
+
 
 /* iiko unresolved items: search and selection must stay usable on phones. */
 .iiko-mapping-list{display:grid;gap:12px}
