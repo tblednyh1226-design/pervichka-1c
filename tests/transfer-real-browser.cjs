@@ -28,7 +28,7 @@ const docs=items.map((name,i)=>({date:'12.12Сб',source:sources[i],target:targe
 // correspondences; the earlier five-item smoke test missed this scale.
 for(let i=0;i<34;i++)docs[i%5].items.push({name:extraItems[i],quantity:1,weight:'100гр'});
 const errs=[],calls=[];
-let rejectFullCatalog=false, rejectAllCatalog=false, rejectRelayCatalog=false;
+let rejectFullCatalog=false, rejectAllCatalog=false, rejectRelayCatalog=false, rejectRelayFullOnly=false;
 (async()=>{
 const browser=await chromium.launch({
  executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',
@@ -51,13 +51,17 @@ try{
      if(data.action==='device_status')output={ok:true,device:{id:DEVICE,last_seen_at:'2026-11-11T19:29:06.721Z'}};
      else if(data.action==='iiko_map_list')output={ok:true,mappings:mapping};
      else if(data.action==='iiko_catalog_bridge'){
-       output=(rejectRelayCatalog||rejectAllCatalog)?
-         {ok:false,error:'Read-only relay deliberately unavailable'}:
+       output=(rejectRelayCatalog||rejectAllCatalog||
+         (rejectRelayFullOnly&&!data.page))?
+         {ok:false,error:'Full relay deliberately unavailable'}:
          (()=>{const requested=new Set(data.source_keys||[]);
            const chosen=catalog.filter((p,i)=>i<56||requested.has(p.name.toLowerCase()));
-           return {ok:true,format:'rows-v1',count:chosen.length,source:'iikoServer/pomogator-bridge',
-             catalog:chosen.map(p=>[p.id,p.name,p.article,p.type]),
-             stores:stores.map(p=>[p.id,p.name,''])};
+           const offset=data.page?Number(data.offset||0):0;
+           const limit=data.page?Number(data.limit||12):chosen.length;
+           return {ok:true,format:'rows-v1',count:chosen.length,
+             offset,total:chosen.length,limit,source:'iikoServer/pomogator-bridge',
+             catalog:chosen.slice(offset,offset+limit).map(p=>[p.id,p.name,p.article,p.type]),
+             stores:offset===0?stores.map(p=>[p.id,p.name,'']):[]};
          })();
      }else output={ok:false,error:'Non-read action prohibited'};
    }else if(/\/stolovaya-iiko-pomogator-drafts$/.test(url)&&data.action==='catalog_compact'){
@@ -167,6 +171,22 @@ try{
  assert.match(cooking.summary,/Проверено 3 из 3/);
  assert.equal(calls.filter(x=>x.action==='iiko_catalog_bridge').length,2,
    'Changing from transfers to a new cooking day must refresh scoped catalogue');
+ assert.match(await page.locator('#morningCatalogConnectionStatus').innerText(),
+   /Подключение установлено/);
+ // Emulate the worker browser reading the HTTP 200 headers but failing to
+ // receive full JSON. Tiny relay pages must reconstruct the same catalogue.
+ rejectRelayFullOnly=true;
+ const fullBefore=calls.filter(x=>x.action==='catalog_compact').length;
+ const relayBefore=calls.filter(x=>x.action==='iiko_catalog_bridge').length;
+ await page.evaluate(()=>iikoLiveConnect());
+ await page.waitForFunction(()=>!iikoLiveState.busy&&iikoLiveState.connected,
+   null,{timeout:35000});
+ assert.equal(await page.evaluate(()=>iikoDraftState.catalogCount),57);
+ assert.equal(calls.filter(x=>x.action==='catalog_compact').length,fullBefore,
+   'Page fallback must avoid direct iiko requests');
+ assert.ok(calls.filter(x=>x.action==='iiko_catalog_bridge').length-relayBefore>=6,
+   'At least five 12-row pages plus failed full relay should occur');
+ rejectRelayFullOnly=false;
  // The manual iiko refresh must NOT invalidate an already verified mapping
  // snapshot and issue a second redundant iiko_map_list request.
  const mappingCallsBefore=calls.filter(x=>x.action==='iiko_map_list').length;
