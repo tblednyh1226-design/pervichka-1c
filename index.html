@@ -104,7 +104,7 @@
     <button class="primary" id="iikoLiveConnectBtn" onclick="iikoLiveConnect()">Подключиться к iiko: получить блюда и склады</button>
   </div>
   <p id="iikoLiveStatus" class="muted">Подключение к действующему iikoServer. Пароль хранится на сервере и не передаётся в браузер.</p>
-  <p class="muted">Отдельная авторизация не нужна — ни аккаунт, ни гостевой вход Supabase. Доступ к iiko подтверждается сохранённым 32-символьным кодом MAIN. Акты отправляются только вручную, после подтверждения, со статусом NEW без проведения.</p>
+  <p class="muted">Excel выбирается с компьютера без MAIN. Для обмена с iiko Помогатор автоматически использует ранее сохранённое на этом браузере подключение. Вводить код каждый день не нужно. Если подключения на этом браузере ещё нет, отправка останется недоступной до первоначальной настройки. Акты отправляются только вручную, в статусе NEW без проведения.</p>
   <label>Или загрузить справочник iiko вручную (.xlsx)
     <input type="file" id="iikoDraftCatalog" accept=".xlsx,.xls" onchange="iikoDraftLoadCatalog()">
   </label>
@@ -140,13 +140,23 @@
   <div id="iikoLiveReceipts" class="muted"></div>
 </div></div>
 <div id="productionPanelTransfers" role="tabpanel" aria-labelledby="productionTabTransfers" hidden>
-<div class="scope">Для перемещений можно запросить новый Excel с MAIN или открыть последний готовый файл с сервера без нового задания. Утренний файл на вкладке «Акт приготовления» сохраняется. Проверяйте время готового файла перед формированием документов.</div>
-<div class="card" id="transferPreviewCard"><h3>Шаг 1. Получить файл</h3><p id="prodMainConnection" class="muted">Проверяю подключение MAIN…</p><div class="modalactions" style="justify-content:flex-start;flex-wrap:wrap"><button type="button" onclick="productionMainConnectionStatus()">Проверить подключение MAIN</button><button type="button" onclick="productionOpenMainConnection()">Подключить другой MAIN / изменить код</button></div>
- <div class="modalactions" style="justify-content:flex-start;flex-wrap:wrap">
-  <button class="primary" id="prodRequestMainBtn" onclick="productionMainRequest()">Получить новый файл с MAIN для перемещений</button>
-  <button type="button" id="prodLatestMainBtn" onclick="productionMainLoadLatest()">Открыть последний готовый файл</button>
- </div>
-<label class="drop">Или загрузить отдельный обновлённый Excel (.xlsx)<input id="prodfile" type="file" accept=".xlsx,.xls"></label><p id="prodstatus" class="muted">Получите новый файл с MAIN или загрузите отдельный Excel для перемещений.</p><h3>Шаг 2. Проверка перемещений</h3><p class="muted">После получения Excel перемещения формируются автоматически: блюда до последнего компота включительно, затем раздел «Допы» исключается, после него отдельно обрабатывается выпечка. Пироги 1000 г переводятся в куски ×8. Все перемещения можно отправлять в любом порядке, в том числе одновременно; после подтверждения отправки каждой кнопка блокируется.</p><div class="formgrid"><label>День / лист плана<select id="prodsheet" onchange="productionSelectSheet()"><option>Загрузите Excel</option></select></label><label>Дата документов в iiko<input id="prodDocDate" type="date" onchange="productionSelectDate()"></label></div><div id="prodPastryColumns" class="card" hidden></div><div class="transfer-actions">
+<div class="scope">Работа с файлом на этом компьютере: выберите свежий Excel через Проводник. Код или соединение с MAIN для загрузки файла не требуются. Утренний план приготовления сохраняется отдельно.</div>
+<div class="card" id="transferPreviewCard"><h3>Шаг 1. Выбрать Excel с компьютера</h3>
+<label class="drop">Выбрать обновлённый план перемещений (.xlsx)
+  <input id="prodfile" type="file" accept=".xlsx,.xls">
+</label>
+<p id="prodstatus" class="muted">Выберите файл Excel с этого компьютера. Помогатор сформирует перемещения без подключения к MAIN.</p>
+<details id="transferMainOptional" style="margin:12px 0">
+  <summary>Дополнительно: получить файл по сети с MAIN</summary>
+  <p id="prodMainConnection" class="muted">Для ручного выбора Excel проверка MAIN не требуется.</p>
+  <div class="modalactions" style="justify-content:flex-start;flex-wrap:wrap">
+    <button type="button" onclick="productionMainConnectionStatus()">Проверить подключение MAIN</button>
+    <button type="button" onclick="productionOpenMainConnection()">Подключить другой MAIN / изменить код</button>
+    <button class="primary" id="prodRequestMainBtn" onclick="productionMainRequest()">Получить новый файл с MAIN</button>
+    <button type="button" id="prodLatestMainBtn" onclick="productionMainLoadLatest()">Открыть последний готовый файл</button>
+  </div>
+</details>
+<h3>Шаг 2. Проверка перемещений</h3><p class="muted">После получения Excel перемещения формируются автоматически: блюда до последнего компота включительно, затем раздел «Допы» исключается, после него отдельно обрабатывается выпечка. Пироги 1000 г переводятся в куски ×8. Все перемещения можно отправлять в любом порядке, в том числе одновременно; после подтверждения отправки каждой кнопка блокируется.</p><div class="formgrid"><label>День / лист плана<select id="prodsheet" onchange="productionSelectSheet()"><option>Загрузите Excel</option></select></label><label>Дата документов в iiko<input id="prodDocDate" type="date" onchange="productionSelectDate()"></label></div><div id="prodPastryColumns" class="card" hidden></div><div class="transfer-actions">
  <button type="button" id="prodConnectIikoBtn" onclick="transferConnect()">Обновить склады и номенклатуру iiko</button>
 </div>
 <p id="prodLiveStatus" class="muted">После формирования перемещений сразу появится общий блок сопоставления: найденные совпадения, позиции для ручного подбора и все запомненные соответствия MAIN. Поиск и кнопка «Подтвердить и запомнить» общие с актами приготовления. Отправка в iiko только вручную после проверки.</p></div><div id="prodresult" class="card" hidden></div>
