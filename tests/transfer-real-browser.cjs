@@ -128,7 +128,7 @@ try{
  // Opening cooking acts for another date must expand the live catalogue.
  await page.evaluate(()=>{
    // Make the actual production section visible before measuring column widths.
-   document.getElementById('production').hidden=false;
+   document.getElementById('iiko').hidden=false;
    document.getElementById('productionPanelCooking').hidden=false;
    document.getElementById('morningDateInput').value='2026-12-13';
    morningState.result={
