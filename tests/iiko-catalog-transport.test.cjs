@@ -46,6 +46,7 @@ class FakeXHR{
      return;
    }
    assert.equal(body.action,'catalog_page');
+   if(mode==='broken'){queueMicrotask(()=>this.onerror());return;}
    this.status=200;
    this.responseText=JSON.stringify({...reply(body),
      catalog:mode==='incomplete'&&body.offset>0?[]:reply(body).catalog});
@@ -77,6 +78,13 @@ vm.runInContext(source,ctx,{filename:'production-iiko-live.js'});
  assert.equal(uploadXHR,0,'No XHR write fallback allowed');
  mode='incomplete';
  await assert.rejects(()=>ctx.iikoLiveGetCatalog(),/пустую часть справочника/);
+ assert.equal(uploadXHR,0);
+ // When the full XHR and page XHR both fail, the fetch backup gets ONE
+ // short attempt, not multiple 90-second retries.
+ mode='broken';
+ const before=reads;
+ await assert.rejects(()=>ctx.iikoLiveGetCatalog(),/Не удалось получить часть 1/);
+ assert.equal(reads-before,1,'Failed fallback must not duplicate slow fetch');
  assert.equal(uploadXHR,0);
  console.log('iiko catalogue transport: one-XHR fast path, paged XHR fallback, completeness check and no upload retry passed');
 })().catch(err=>{console.error(err);process.exitCode=1});
