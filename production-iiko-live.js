@@ -459,6 +459,7 @@ async function iikoLiveConnect(){
 // A cooking-act preview can request the live catalogue automatically (READ ONLY).
 // No act is ever sent or posted without the administrator's separate action.
 async function iikoLiveEnsureCatalog(){
+ if(typeof currentWorkbookApplying!=='undefined'&&currentWorkbookApplying)return;
  const pair=typeof planGuestStored==='function'?planGuestStored():null;
  if(!pair?.deviceId||!/^[a-f0-9]{32}$/i.test(String(pair?.token||''))){
    const explanation='На этом браузере нет сохранённого разрешения на обмен с iiko. Excel можно читать и формировать без подключения. Для сверки и отправки документов доступ должен быть настроен администратором.';
