@@ -15,7 +15,8 @@ const sources=['Правда кухня','Бухара кухня','Бухара
 const targets=['Бухара кухня','Бухара раздача','ЭТМ','Модуль','Рэдмонд'];
 const extraItems=Array.from({length:51},(_,i)=>'Дополнительное блюдо '+(i+1));
 const allItems=[...items,...extraItems];
-const catalog=allItems.map((name,i)=>({name,id:uuid(20+i),article:'SKU'+i,type:'DISH'}));
+const catalog=[...allItems,...Array.from({length:120},(_,i)=>'Товар iiko '+(i+1))]
+  .map((name,i)=>({name,id:uuid(20+i),article:'SKU'+i,type:'DISH'}));
 const names=['Правда кухня','Бухара кухня','Бухара раздача','ЭТМ','Модуль','Редмонд'];
 const stores=names.map((name,i)=>({name,id:uuid(50+i)}));
 const mapping=allItems.map((name,i)=>({
@@ -49,6 +50,11 @@ try{
      if(data.action==='device_status')output={ok:true,device:{id:DEVICE,last_seen_at:'2026-11-11T19:29:06.721Z'}};
      else if(data.action==='iiko_map_list')output={ok:true,mappings:mapping};
      else output={ok:false,error:'Non-read action prohibited'};
+   }else if(/\/stolovaya-iiko-pomogator-drafts$/.test(url)&&data.action==='catalog_page'){
+     const offset=Number(data.offset||0),limit=Number(data.limit||80);
+     output={ok:true,catalog:catalog.slice(offset,offset+limit),
+       stores:offset===0?stores:[],offset,limit,total:catalog.length,
+       hasMore:offset+limit<catalog.length};
    }else if(/\/stolovaya-iiko-pomogator-drafts$/.test(url)&&data.action==='catalog'){
      output={ok:true,catalog,stores};
    }else{
@@ -89,11 +95,12 @@ try{
  }));
  assert.equal(state.connected,true);
  assert.equal(state.mappingCount,56);
+ assert.equal(state.catalogCount,176,'All catalogue pages must be assembled');
  assert.deepEqual(state.ready,[true,true,true,true,true],'Every transfer must become ready');
  assert.deepEqual(state.disabled,[false,false,false,false,false],'Real buttons must be enabled');
  assert.match(state.summary,/Готово к отправке: 5 из 5/);
  assert.equal(calls.filter(x=>x.action==='upload_transfer').length,0);
- assert.equal(calls.filter(x=>x.action==='catalog').length,1);
+ assert.equal(calls.filter(x=>x.action==='catalog_page').length,3,'176 entries need three pages');
  assert.ok(calls.filter(x=>x.action==='iiko_map_list').length>=1);
  const fingerprint=await page.locator('#transferDiagnosticStatus').innerText();
  assert.match(fingerprint,/подтверждённые соответствия этого MAIN: 56/);
