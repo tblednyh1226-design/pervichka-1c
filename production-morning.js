@@ -38,7 +38,7 @@ function morningDateChanged() {
   if(morningState.book)morningSyncSheetPicker();
   if(!morningState.book){
     const status=document.getElementById('morningStatus');
-    if(status)status.textContent='Дата выбрана. Получите план с MAIN или загрузите Excel ниже.';
+    if(status)status.textContent='Дата выбрана. Загрузите Excel с компьютера и выберите нужный лист.';
     return;
   }
   morningBuildSelectedDate();
@@ -58,7 +58,7 @@ function morningBuildSelectedDate() {
   if(picker)picker.hidden=true;
   try{
     const date=morningSelectedDate();
-    if(!morningState.book)throw Error('Сначала получите Excel с MAIN или выберите файл вручную.');
+    if(!morningState.book)throw Error('Сначала выберите Excel с компьютера через Проводник.');
     if(status)status.textContent='Ищу лист за '+date.day+'.'+date.month+'.'+date.year+' и столбец iiko…';
     morningState.result=morningAnalyze(morningState.book,date,null);
     morningPrintResult();
@@ -106,7 +106,7 @@ function morningRenderWorkbookInfo(){
   if(!el)return;
   const book=morningState.book;
   if(!book?.SheetNames?.length){
-    el.textContent='Excel ещё не загружен. Сначала получите план с MAIN или выберите файл.';
+    el.textContent='Excel ещё не загружен. Выберите файл через Проводник.';
     return;
   }
   const dated=book.SheetNames.filter(x=>morningParseSheetDate(x));
