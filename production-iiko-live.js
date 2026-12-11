@@ -484,6 +484,48 @@ function iikoLiveRenderReceipts(){
     (x.number?', номер: '+iikoDraftHtml(x.number):'')+
     (x.error?', '+iikoDraftHtml(x.error):'')+'</div>').join('');
 }
+// Production writes use the authenticated Pomogator relay. PostgreSQL
+// reserves the act fingerprint before the single upstream iiko POST, so
+// uncertain network outcomes cannot create automatic duplicates.
+function iikoLiveUploadViaRelay(doc){
+ const pair=typeof planGuestStored==='function'?planGuestStored():null;
+ if(!pair?.deviceId||!/^[0-9a-f]{32}$/i.test(String(pair.token||''))||
+    typeof planGuestApi!=='string'||typeof SUPABASE_KEY!=='string')
+   return Promise.reject(Error('Нет действующего кода MAIN для защищённой отправки акта.'));
+ return new Promise((resolve,reject)=>{
+   if(typeof XMLHttpRequest==='undefined'){
+     reject(Error('Браузер не поддерживает отправку через сервер Помогатора.'));return;
+   }
+   const xhr=new XMLHttpRequest();
+   xhr.open('POST',planGuestApi,true);
+   xhr.timeout=105000;
+   xhr.responseType='text';
+   xhr.setRequestHeader('Content-Type','application/json');
+   xhr.setRequestHeader('Accept','application/json');
+   xhr.setRequestHeader('apikey',SUPABASE_KEY);
+   xhr.setRequestHeader('x-device-id',pair.deviceId);
+   xhr.setRequestHeader('x-browser-token',pair.token);
+   xhr.onload=()=>{
+     let result;
+     try{result=JSON.parse(String(xhr.responseText||'').trim())}
+     catch(e){
+       reject(Error('Сервер отправки не вернул читаемый ответ. Результат неизвестен — проверьте документ в iiko.'));
+       return;
+     }
+     if(!result?.ok||!result?.accepted||xhr.status<200||xhr.status>=300){
+       reject(Error(result?.error||'Акт не подтверждён сервером Помогатора. Проверяйте iiko перед любой повторной попыткой.'));
+       return;
+     }
+     resolve(result);
+   };
+   xhr.onerror=()=>reject(Error('Соединение с сервером Помогатора прервалось. Результат НЕИЗВЕСТЕН; повторно не отправляйте акт.'));
+   xhr.ontimeout=()=>reject(Error('Время ожидания отправки истекло. Результат НЕИЗВЕСТЕН; проверьте акт в iiko.'));
+   xhr.onabort=()=>reject(Error('Соединение отменено. Результат отправки неизвестен; проверьте документ в iiko.'));
+   try{xhr.send(JSON.stringify({action:'iiko_production_upload',document:doc}))}
+   catch(e){reject(Error('Не удалось передать запрос отправки: '+String(e?.message||e)))}
+ });
+}
+
 async function iikoLiveSend(which){
   if(iikoLiveState.busy)return;
   if(!iikoLiveState.connected){iikoLiveStatus('Сначала загрузите справочник и склады прямо из iiko.',true);return}
@@ -507,15 +549,19 @@ async function iikoLiveSend(which){
     '.\nСтатус: NEW, проведение отключено. Номер не передаётся. Повторный запрос может создать дубль.';
   if(!window.confirm(message))return;
   iikoLiveState.busy=true;iikoLiveRefreshButtons();
-  iikoLiveStatus('Отправляю акт '+which+' в iiko со статусом NEW, без номера и проведения…');
+  iikoLiveStatus('Отправляю акт '+which+' через сервер Помогатора (NEW, без номера и проведения)…');
   try{
-    const r=await iikoLiveCall('upload',{document:doc});
+    const r=await iikoLiveUploadViaRelay(doc);
     iikoLiveState.submitted.add(key);
     iikoLiveState.receipts.unshift({warehouseCode:which,date,ok:true,number:r.number||'',error:''});
     iikoLiveStatus('iiko приняла акт '+which+' за '+date+' (NEW, не проведён). '+
       (r.number?'Номер: '+r.number+'.':'Номер в ответе не указан.')+
       ' Проверьте документ в iiko перед отправкой следующего.');
   }catch(e){
+    // Once requested, an upstream write may have succeeded even when the
+    // response is lost. No further send of this act in this browser session.
+    // The durable server fingerprint also blocks retries after page reload.
+    iikoLiveState.submitted.add(key);
     const error=String(e.message||e);
     iikoLiveState.receipts.unshift({warehouseCode:which,date,ok:false,number:'',error});
     iikoLiveStatus('Акт '+which+': '+error+' Автоматическая повторная отправка отключена.',true);
