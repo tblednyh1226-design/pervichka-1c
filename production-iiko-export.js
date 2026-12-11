@@ -146,11 +146,13 @@ function iikoDraftRenderSaved(){
   const el=document.getElementById('iikoDraftSavedMappings');
   if(!el)return;
   iikoDraftState.mappingRows=[...iikoDraftState.mappings.entries()].sort((a,b)=>a[0].localeCompare(b[0],'ru'));
+  const canEdit=Boolean(iikoDraftState.mappingLoaded&&!iikoDraftState.mappingLoading);
   const rows=iikoDraftState.mappingRows.map(([key,p],i)=>
     '<tr><td>'+iikoDraftHtml(key)+'</td><td>'+iikoDraftHtml(p.target_name)+
     '</td><td>'+iikoDraftHtml(p.target_article||p.target_id||'')+
-    '</td><td><button onclick="iikoDraftEditMapping('+i+')">Изменить</button> '+
-    '<button onclick="iikoDraftDeleteMapping('+i+')">Удалить</button></td></tr>'+
+    '</td><td>'+(canEdit?'<button onclick="iikoDraftEditMapping('+i+')">Изменить</button> '+
+    '<button onclick="iikoDraftDeleteMapping('+i+')">Удалить</button>':
+    '<span class="muted">Проверка соответствий не завершена</span>')+'</td></tr>'+
     (iikoDraftState.editingMapping===key?'<tr><td colspan="4"><label>Найти другое блюдо iiko <input id="iikoSavedFind" type="search" placeholder="Название или артикул" oninput="iikoDraftFilterSavedChoices()"></label> '+
       '<label><input id="iikoSavedAllTypes" type="checkbox" onchange="iikoDraftFilterSavedChoices()"> Все типы</label> '+
       '<select id="iikoSavedChoose"><option value="">Введите название или артикул</option></select> '+
@@ -159,6 +161,7 @@ function iikoDraftRenderSaved(){
       '<p id="iikoSavedEditStatus" class="muted"></p></td></tr>':'')).join('');
   el.innerHTML='<details><summary>Запомненные соответствия ('+
     iikoDraftState.mappings.size+')</summary>'+
+    (iikoDraftState.mappingLoading?'<p class="muted">Обновляю соответствия с сервера. Ранее сохранённые записи не удаляются.</p>':'')+
     (iikoDraftState.mappingError?'<p>'+iikoDraftHtml(iikoDraftState.mappingError)+'</p>':'')+
     (rows?'<div class="tablewrap"><table class="nomtable"><thead><tr><th>Название в плане (до скобок)</th><th>Номенклатура iiko</th><th>Артикул / ID</th><th></th></tr></thead><tbody>'+
       rows+'</tbody></table></div>':'<p>Пока нет вручную подтверждённых соответствий.</p>')+
