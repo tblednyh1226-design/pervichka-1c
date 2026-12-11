@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 concurrency:
@@ -46,5 +47,26 @@ jobs:
       - uses: actions/upload-pages-artifact@v4
         with:
           path: .
+      # GitHub's artifact listing is eventually consistent. Publishing
+      # immediately after upload can fail with "No artifacts named github-pages".
+      # Confirm exactly one archive is visible in this NEW run before deploy.
+      - name: Confirm Pages artifact is visible
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 25); do
+            count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "github-pages" and .expired == false)] | length' || echo 0)
+            if [ "$count" = "1" ]; then
+              echo "One Pages artifact is visible."
+              exit 0
+            fi
+            if [ "$count" != "0" ]; then
+              echo "Unexpected Pages artifact count: $count"
+              exit 1
+            fi
+            sleep 3
+          done
+          echo "Pages artifact did not become visible."
+          exit 1
       - id: deployment
         uses: actions/deploy-pages@v4
