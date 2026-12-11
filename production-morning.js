@@ -1,5 +1,5 @@
 /* Date-selected production act preparation. Does not contact iiko or post documents. */
-let morningState={book:null,bytes:null,fileName:'',result:null,selectedColumn:null,selectedSheet:'',sourceReadyAt:null,sourceLabel:''};
+let morningState={book:null,bytes:null,fileName:'',result:null,selectedColumn:null,selectedSheet:'',sourceReadyAt:null,sourceLabel:'',manualImportSeq:0};
 
 function morningNorm(v) {
   return String(v??'').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();
@@ -427,10 +427,31 @@ function morningPrepareBook(book,name,bytes=null){
   morningState.selectedSheet='';
   morningState.sourceReadyAt=null;morningState.sourceLabel='';
   morningState.book=book;morningState.bytes=bytes;morningState.fileName=name||'План производства.xlsx';
-  morningSyncSheetPicker();
-  if(typeof iikoDraftInvalidate==='function')iikoDraftInvalidate('Загружен другой Excel. Проверь акты перед выгрузкой.');
   morningState.result=null;morningState.selectedColumn=null;
-  morningBuildSelectedDate();
+  if(typeof iikoDraftInvalidate==='function')iikoDraftInvalidate('Загружен другой Excel. Проверь акты перед выгрузкой.');
+  morningSyncSheetPicker();
+  // Prefer the calendar date only when that day really exists in this file.
+  // Otherwise let the operator choose an actual Excel tab, not an old/default date.
+  let date=null;
+  try{date=morningSelectedDate()}catch(_e){}
+  const matches=date?book.SheetNames.filter(n=>morningMatchSheet(n,date)):[];
+  if(matches.length===1){
+    morningBuildSelectedDate();
+  }else{
+    const preview=document.getElementById('morningPreview');
+    const status=document.getElementById('morningStatus');
+    if(preview)preview.innerHTML='';
+    for(const id of ['morningExportBtn','morningExportBKBtn','morningExportPKBtn']){
+      const button=document.getElementById(id);
+      if(button)button.hidden=true;
+    }
+    const dated=book.SheetNames.filter(n=>morningParseSheetDate(n));
+    if(status)status.textContent=matches.length>1?
+      'В Excel несколько листов на эту дату. Выберите нужную вкладку в списке.':
+      dated.length?
+      'Excel загружен. Выберите день из списка вкладок Excel и сформируйте акты. MAIN не требуется.':
+      'Excel загружен, но вкладки с датами не найдены. Проверьте, что выбран именно план производства.';
+  }
 }
 function morningPrepareFromBytes(bytes,name){
   if(typeof XLSX==='undefined')throw Error('Модуль Excel не загружен');
@@ -511,27 +532,43 @@ function morningExportPreview(which='ALL'){
   XLSX.writeFile(book,filename,{bookType:'xlsx',compression:true});
 }
 
-// Manual fallback when MAIN is offline; accepts picker or drag-and-drop.
+// Manual file selection does not require the MAIN agent to be online.
 async function morningLoadManualBlob(file){
   if(!file)return;
+  const requestId=++morningState.manualImportSeq;
   const status=document.getElementById('morningStatus');
   const fileStatus=document.getElementById('morningManualFileStatus');
+  // Block exports from a previous file immediately, even while a large XLSX
+  // is being read. Late completion of an older read cannot overwrite a new file.
+  morningState.result=null;
+  if(typeof iikoDraftInvalidate==='function')iikoDraftInvalidate('Загружается новый Excel. Предыдущие акты сняты с выгрузки.');
+  const preview=document.getElementById('morningPreview');
+  if(preview)preview.innerHTML='';
+  for(const id of ['morningExportBtn','morningExportBKBtn','morningExportPKBtn']){
+    const button=document.getElementById(id);
+    if(button)button.hidden=true;
+  }
   try{
-    if(!/\.xlsx?$/i.test(file.name))throw Error('Выберите файл Excel .xlsx или .xls');
-    if(fileStatus)fileStatus.textContent='Загружаю: '+file.name;
-    if(status)status.textContent='Читаю файл '+file.name+'…';
+    if(!/\.xlsx?$/i.test(String(file.name||'')))throw Error('Выберите план производства в формате .xlsx или .xls.');
+    if(file.size>35*1024*1024)throw Error('Excel больше 35 МБ. Проверьте выбранный файл.');
+    if(fileStatus)fileStatus.textContent='Открываю: '+file.name+'…';
+    if(status)status.textContent='Читаю листы Excel. MAIN не нужен.';
     const bytes=await file.arrayBuffer();
+    if(requestId!==morningState.manualImportSeq)return;
     morningPrepareFromBytes(bytes,file.name);
-    morningSetSource('Выбран вручную',file.lastModified||null);
+    morningSetSource('Загружен вручную через Проводник',file.lastModified||null);
+    const count=morningState.book.SheetNames.filter(n=>morningParseSheetDate(n)).length;
+    if(fileStatus)fileStatus.textContent='Файл загружен: '+file.name+'. Листов: '+
+      morningState.book.SheetNames.length+', с датами: '+count+'. '+
+      (morningState.result?'Акты сформированы; проверьте БК и ПК.':'Теперь выберите день из Excel ниже.');
     try{
       await morningSaveLocalWorkbook(bytes,file.name);
     }catch(error){
-      // IndexedDB is an optional cache. A quota/private-mode error must not
-      // undo a valid Excel file or prevent the user selecting its day.
+      // A local IndexedDB quota/private-mode error must not break file imports.
       console.warn('POMOGATOR_LOCAL_EXCEL_CACHE_FAILED',String(error?.message||error));
     }
-    if(fileStatus)fileStatus.textContent='Файл выбран: '+file.name+' ('+morningState.book.SheetNames.length+' листов)';
   }catch(err){
+    if(requestId!==morningState.manualImportSeq)return;
     const message='Ошибка ручной загрузки: '+(err?.message||err);
     if(status)status.textContent=message;
     if(fileStatus)fileStatus.textContent=message;
