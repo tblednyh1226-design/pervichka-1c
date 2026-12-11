@@ -33,6 +33,11 @@ jobs:
           node tests/iiko-mapping-reload.test.cjs
           node tests/transfer-send-readiness.test.cjs
           node tests/transfer-catalog-lifecycle.test.cjs
+      - name: Test full HTML in headless Chrome (no iiko writes)
+        run: |
+          npm install --no-save --ignore-scripts playwright-core@1.58.2
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/pomogator-http.log 2>&1 &
+          node tests/transfer-real-browser.cjs
       - uses: actions/configure-pages@v5
         with:
           enablement: true
