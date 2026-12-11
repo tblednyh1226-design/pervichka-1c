@@ -19,7 +19,7 @@ const productionDocuments=[{source:'Бухара кухня',target:'ЭТМ',ite
  name:'Пирожок ягодный (начинка)',weight:'120гр',quantity:5
 }]}];
 const ctx=vm.createContext({
- document,localStorage,console,Date,Intl,setTimeout,clearTimeout,
+ document:doc,localStorage,console,Date,Intl,setTimeout,clearTimeout,
  planGuestStored:()=>connection,
  planGuestFetch:()=>new Promise((resolve,reject)=>requests.push({resolve,reject})),
  productionDocuments,productionFileName:'test.xlsx',productionSheetName:'11.12Пт',
