@@ -57,7 +57,7 @@ function productionLoadIndependentBook(bytes,name){
    if(result){result.hidden=true;result.innerHTML=''}
  }
  const status=document.getElementById('prodstatus');
- if(status&&!parsed)status.textContent='Excel с MAIN успешно получен: '+name+
+ if(status&&!parsed)status.textContent='Excel загружен: '+name+
    '. Выбранный лист «'+productionSheetName+
    '» не подошёл: '+error+'. Выберите другой день без повторного запроса.';
  else if(status){
