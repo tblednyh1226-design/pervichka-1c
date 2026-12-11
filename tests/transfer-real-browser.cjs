@@ -28,7 +28,7 @@ const docs=items.map((name,i)=>({date:'12.12Сб',source:sources[i],target:targe
 // correspondences; the earlier five-item smoke test missed this scale.
 for(let i=0;i<34;i++)docs[i%5].items.push({name:extraItems[i],quantity:1,weight:'100гр'});
 const errs=[],calls=[];
-let rejectFullCatalog=false, rejectAllCatalog=false, rejectRelayCatalog=false, rejectRelayFullOnly=false, rejectFullMappings=true;
+let rejectFullCatalog=false, rejectAllCatalog=false, rejectRelayCatalog=false, rejectRelayFullOnly=false, rejectFullMappings=true, failOneRelayPage=false;
 (async()=>{
 const browser=await chromium.launch({
  executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',
@@ -45,7 +45,7 @@ try{
  await page.route(/\/functions\/v1\//, async route=>{
    const request=route.request(),url=request.url();
    let data={};try{data=JSON.parse(request.postData()||'{}')}catch{}
-   calls.push({path:new URL(url).pathname,action:data.action||'',method:request.method()});
+   calls.push({path:new URL(url).pathname,action:data.action||'',method:request.method(),offset:data.offset,limit:data.limit,page:data.page});
    let output;
    if(/\/plan-bridge-guest$|\/stolovaya-main-plan-relay$/.test(url)){
      if(data.action==='device_status')output={ok:true,device:{id:DEVICE,last_seen_at:'2026-11-11T19:29:06.721Z'}};
@@ -57,6 +57,7 @@ try{
          mappings:mapping.slice(offset,offset+limit)};
      }
      else if(data.action==='iiko_catalog_bridge'){
+       if(failOneRelayPage&&data.page&&data.offset===6){failOneRelayPage=false;await route.abort('failed');return;}
        output=(rejectRelayCatalog||rejectAllCatalog||
          (rejectRelayFullOnly&&!data.page))?
          {ok:false,error:'Full relay deliberately unavailable'}:
@@ -131,7 +132,8 @@ try{
  assert.deepEqual(state.disabled,[false,false,false,false,false],'Real buttons must be enabled');
  assert.match(state.summary,/Готово к отправке: 5 из 5/);
  assert.equal(calls.filter(x=>x.action==='upload_transfer').length,0);
- assert.equal(calls.filter(x=>x.action==='iiko_catalog_bridge').length,1,'Read-only Pomogator relay is used first');
+ assert.equal(calls.filter(x=>x.action==='iiko_catalog_bridge').length,10,'56 verified products use ten six-row relay pages');
+ assert.ok(calls.filter(x=>x.action==='iiko_catalog_bridge').every(x=>x.page===true&&x.limit===6),'Relay uses only small pages');
  assert.equal(calls.filter(x=>x.action==='catalog_compact').length,0,'Direct iiko domain is not needed');
  assert.equal(calls.filter(x=>x.action==='catalog_page').length,0,'No slow pagination when XHR works');
  assert.ok(calls.filter(x=>x.action==='iiko_map_list').length>=1);
@@ -177,13 +179,13 @@ try{
  assert.equal(cooking.catalogCount,57,'New cooking dish added to scoped live catalogue');
  assert.ok(cooking.matched.every(m=>m.status==='matched'),JSON.stringify(cooking.matched));
  assert.match(cooking.summary,/Проверено 3 из 3/);
- assert.equal(calls.filter(x=>x.action==='iiko_catalog_bridge').length,2,
+ assert.equal(calls.filter(x=>x.action==='iiko_catalog_bridge').length,20,
    'Changing from transfers to a new cooking day must refresh scoped catalogue');
  assert.match(await page.locator('#morningCatalogConnectionStatus').innerText(),
    /Подключение установлено/);
  // Emulate the worker browser reading the HTTP 200 headers but failing to
  // receive full JSON. Tiny relay pages must reconstruct the same catalogue.
- rejectRelayFullOnly=true;
+ rejectRelayFullOnly=true;failOneRelayPage=true;
  const fullBefore=calls.filter(x=>x.action==='catalog_compact').length;
  const relayBefore=calls.filter(x=>x.action==='iiko_catalog_bridge').length;
  await page.evaluate(()=>iikoLiveConnect());
@@ -192,8 +194,10 @@ try{
  assert.equal(await page.evaluate(()=>iikoDraftState.catalogCount),57);
  assert.equal(calls.filter(x=>x.action==='catalog_compact').length,fullBefore,
    'Page fallback must avoid direct iiko requests');
- assert.ok(calls.filter(x=>x.action==='iiko_catalog_bridge').length-relayBefore>=6,
-   'At least five 12-row pages plus failed full relay should occur');
+ const recovered=calls.filter(x=>x.action==='iiko_catalog_bridge').slice(relayBefore);
+ assert.equal(recovered.length,11,'Ten six-row pages and one retry after simulated network loss');
+ assert.equal(recovered.filter(x=>x.offset===6).length,2,'Only failed page retried');
+ assert.equal(recovered.filter(x=>x.offset===0).length,1,'Successful first page is not reloaded');
  rejectRelayFullOnly=false;
  // The manual iiko refresh must NOT invalidate an already verified mapping
  // snapshot and issue a second redundant iiko_map_list request.
