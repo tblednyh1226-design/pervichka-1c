@@ -28,6 +28,7 @@ const docs=items.map((name,i)=>({date:'12.12Сб',source:sources[i],target:targe
 // correspondences; the earlier five-item smoke test missed this scale.
 for(let i=0;i<34;i++)docs[i%5].items.push({name:extraItems[i],quantity:1,weight:'100гр'});
 const errs=[],calls=[];
+let rejectFullCatalog=false;
 (async()=>{
 const browser=await chromium.launch({
  executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',
@@ -56,7 +57,8 @@ try{
        stores:offset===0?stores:[],offset,limit,total:catalog.length,
        hasMore:offset+limit<catalog.length};
    }else if(/\/stolovaya-iiko-pomogator-drafts$/.test(url)&&data.action==='catalog'){
-     output={ok:true,catalog,stores};
+     output=rejectFullCatalog?{ok:false,error:'Full catalogue XHR deliberately unavailable'}:
+       {ok:true,catalog,stores,count:catalog.length};
    }else{
      output={ok:false,error:'Unexpected operation, writes prohibited'};
    }
@@ -100,13 +102,17 @@ try{
  assert.deepEqual(state.disabled,[false,false,false,false,false],'Real buttons must be enabled');
  assert.match(state.summary,/Готово к отправке: 5 из 5/);
  assert.equal(calls.filter(x=>x.action==='upload_transfer').length,0);
- assert.equal(calls.filter(x=>x.action==='catalog_page').length,3,'176 entries need three pages');
+ assert.equal(calls.filter(x=>x.action==='catalog').length,1,'Full catalogue fetched in one XHR');
+ assert.equal(calls.filter(x=>x.action==='catalog_page').length,0,'No slow pagination when XHR works');
  assert.ok(calls.filter(x=>x.action==='iiko_map_list').length>=1);
  const fingerprint=await page.locator('#transferDiagnosticStatus').innerText();
  assert.match(fingerprint,/подтверждённые соответствия этого MAIN: 56/);
  // The manual iiko refresh must NOT invalidate an already verified mapping
  // snapshot and issue a second redundant iiko_map_list request.
  const mappingCallsBefore=calls.filter(x=>x.action==='iiko_map_list').length;
+ // Reconnect should gracefully switch to two XHR pages when a full-body
+ // request fails, without blocking verified transfer buttons.
+ rejectFullCatalog=true;
  await page.evaluate(()=>transferConnect(false));
  await page.waitForFunction(()=>transferLive.busy===false,null,{timeout:35000});
  const afterManualRefresh=await page.evaluate(()=>({
@@ -118,6 +124,8 @@ try{
    'Manual catalogue refresh must keep all verified transfer buttons active');
  assert.equal(calls.filter(x=>x.action==='iiko_map_list').length,mappingCallsBefore,
    'Do not reload mappings already fetched by the first connect');
+ assert.equal(calls.filter(x=>x.action==='catalog_page').length,2,
+   '176 items should fall back to two 120-item XHR pages');
  // Explicitly show a helpful warning when this browser is paired to a MAIN
  // registration without the previously saved correspondences.
  await page.evaluate(()=>{iikoDraftState.mappings=new Map();transferRender()});
