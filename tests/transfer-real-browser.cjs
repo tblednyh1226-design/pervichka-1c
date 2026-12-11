@@ -51,6 +51,12 @@ try{
      if(data.action==='device_status')output={ok:true,device:{id:DEVICE,last_seen_at:'2026-11-11T19:29:06.721Z'}};
      else if(data.action==='iiko_map_list')output={ok:true,mappings:mapping};
      else output={ok:false,error:'Non-read action prohibited'};
+   }else if(/\/stolovaya-iiko-pomogator-drafts$/.test(url)&&data.action==='catalog_compact'){
+     output=rejectAllCatalog?{ok:false,error:'Read-only iiko catalogue deliberately unavailable'}:
+       rejectFullCatalog?{ok:false,error:'Compact catalogue deliberately unavailable'}:
+       {ok:true,format:'rows-v1',count:catalog.length,
+        stores:stores.map(p=>[p.id,p.name,'']),
+        catalog:catalog.map(p=>[p.id,p.name,p.article,p.type])};
    }else if(/\/stolovaya-iiko-pomogator-drafts$/.test(url)&&data.action==='catalog_page'){
      const offset=Number(data.offset||0),limit=Number(data.limit||80);
      output=rejectAllCatalog?{ok:false,error:'Read-only iiko catalogue deliberately unavailable'}:
@@ -99,12 +105,13 @@ try{
  }));
  assert.equal(state.connected,true);
  assert.equal(state.mappingCount,56);
- assert.equal(state.catalogCount,176,'All catalogue pages must be assembled');
+ assert.equal(state.catalogCount,176,'All compact catalogue rows must be expanded');
  assert.deepEqual(state.ready,[true,true,true,true,true],'Every transfer must become ready');
  assert.deepEqual(state.disabled,[false,false,false,false,false],'Real buttons must be enabled');
  assert.match(state.summary,/Готово к отправке: 5 из 5/);
  assert.equal(calls.filter(x=>x.action==='upload_transfer').length,0);
- assert.equal(calls.filter(x=>x.action==='catalog').length,1,'Full catalogue fetched in one XHR');
+ assert.equal(calls.filter(x=>x.action==='catalog_compact').length,1,'Compact catalogue fetched in one XHR');
+  assert.equal(calls.filter(x=>x.action==='catalog').length,0,'Full catalogue not needed');
  assert.equal(calls.filter(x=>x.action==='catalog_page').length,0,'No slow pagination when XHR works');
  assert.ok(calls.filter(x=>x.action==='iiko_map_list').length>=1);
  const fingerprint=await page.locator('#transferDiagnosticStatus').innerText();
