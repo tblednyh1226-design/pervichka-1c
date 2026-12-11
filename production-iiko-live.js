@@ -1,7 +1,7 @@
 /* Production draft upload to the existing, privately configured iikoServer.
    Each click sends ONE NEW unposted act. No automatic retries or document-number lookups. */
 const IIKO_LIVE_ENDPOINT='https://rgluzdxikpagugpmusbp.supabase.co/functions/v1/stolovaya-iiko-pomogator-drafts';
-const iikoLiveState={busy:false,pendingConnect:null,resolveConnect:null,stores:[],connected:false,mainDevice:'',receipts:[],submitted:new Set()};
+const iikoLiveState={busy:false,pendingConnect:null,resolveConnect:null,stores:[],connected:false,mainDevice:'',receipts:[],submitted:new Set(),catalogIsSubset:false,catalogScopeKeys:new Set()};
 function iikoLiveStatus(text,isError=false){
   const el=document.getElementById('iikoLiveStatus');
   if(el){el.textContent=text;el.style.color=isError?'#b42318':''}
@@ -134,6 +134,24 @@ async function iikoLiveCall(action,extra={}){
 // server answering in 1-2 seconds. XMLHttpRequest bypasses that stream path.
 // Fall back to smaller validated XHR pages only when the full XHR fails.
 // No fallback, duplication or retry is EVER applied to document uploads.
+// Keep the catalogue scope tied to names in both modules. Transfer and
+// cooking-act dates can differ, so their available items must not be confused.
+function iikoLiveCurrentSourceKeys(){
+  const keys=new Set();
+  if(typeof iikoDraftSourceKey!=='function')return keys;
+  const collect=docs=>{
+    for(const doc of Array.isArray(docs)?docs:[]){
+      for(const item of doc?.items||[]){
+        if(!(Number(item.quantity)>0))continue;
+        const key=iikoDraftSourceKey(item.name);
+        if(key)keys.add(key);
+      }
+    }
+  };
+  if(typeof productionDocuments!=='undefined')collect(productionDocuments);
+  if(typeof morningState!=='undefined')collect(morningState.result?.documents);
+  return keys;
+}
 async function iikoLiveGetCatalog(){
   const main=typeof planGuestStored==='function'?planGuestStored():null;
   if(!main?.deviceId||!/^[0-9a-f]{32}$/i.test(String(main.token||'')))
@@ -157,16 +175,7 @@ async function iikoLiveGetCatalog(){
   // through the Pomogator project, which already serves saved correspondences.
   // The relay verifies the MAIN token and the current LIVE iiko catalogue,
   // then returns ONLY IDs used by the current Excel + plausible name matches.
-  const sourceKeys=new Set();
-  if(typeof productionDocuments!=='undefined'&&Array.isArray(productionDocuments)&&
-     typeof iikoDraftSourceKey==='function'){
-    for(const doc of productionDocuments)
-      for(const item of doc?.items||[]){
-        if(!(Number(item.quantity)>0))continue;
-        const key=iikoDraftSourceKey(item.name);
-        if(key)sourceKeys.add(key);
-      }
-  }
+  const sourceKeys=iikoLiveCurrentSourceKeys();
   if(sourceKeys.size&&typeof planGuestApi==='string'){
     try{
       iikoLiveStatus('Проверяю блюда текущего Excel через сервер Помогатора…');
@@ -355,6 +364,8 @@ async function iikoLiveConnect(){
     iikoLiveSetCatalog(result.catalog);
     iikoLiveState.stores=result.stores;
     iikoLiveState.mainDevice=planGuestStored().deviceId;
+    iikoLiveState.catalogIsSubset=result.source==='iikoServer/pomogator-bridge';
+    iikoLiveState.catalogScopeKeys=iikoLiveCurrentSourceKeys();
     iikoLiveState.connected=true;
     iikoLiveRenderStores();
     if(!iikoDraftState.mappingLoaded||iikoDraftState.mappingDevice!==iikoLiveState.mainDevice)
@@ -395,10 +406,15 @@ async function iikoLiveEnsureCatalog(){
  if(!pair?.deviceId||!pair?.token)return;
  if(iikoLiveState.busy){await iikoLiveState.pendingConnect;return}
  if(iikoLiveState.connected&&iikoLiveState.mainDevice===pair.deviceId&&iikoDraftState.catalogCount){
-   if(!iikoDraftState.mappingLoaded||iikoDraftState.mappingDevice!==pair.deviceId)
-     await iikoDraftLoadMappings();
-   iikoDraftAutoCheck();
-   return;
+   const missingScope=iikoLiveState.catalogIsSubset&&
+     [...iikoLiveCurrentSourceKeys()].some(key=>!iikoLiveState.catalogScopeKeys.has(key));
+   if(!missingScope){
+     if(!iikoDraftState.mappingLoaded||iikoDraftState.mappingDevice!==pair.deviceId)
+       await iikoDraftLoadMappings();
+     iikoDraftAutoCheck();
+     return;
+   }
+   iikoLiveStatus('В Excel появились новые блюда. Проверяю их в iiko…');
  }
  await iikoLiveConnect();
 }
