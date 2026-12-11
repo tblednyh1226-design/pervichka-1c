@@ -74,6 +74,91 @@ async function iikoDraftLoadCatalog(){
 // Load common mappings atomically. During a refresh, keep the previous
 // mapping snapshot for display but mark it unverified until the server replies.
 // NEVER show an empty mapping list or allow sending while loading.
+// Read mappings from the same authenticated server that persists them.
+// First try one XHR. Some workstations can receive HTTP 200 yet cannot read
+// a multi-KB body; on failure, read only 12 mapping rows at a time.
+// The server checks the existing browser credential on EVERY request.
+// This does not bypass login, delete mappings, or send iiko documents.
+function iikoDraftMappingsXHR(action,extra={},timeoutMs=8000){
+  return new Promise((resolve,reject)=>{
+    const pair=typeof planGuestStored==='function'?planGuestStored():null;
+    if(!pair?.deviceId||!/^[a-f0-9]{32}$/i.test(String(pair.token||''))||
+       typeof planGuestApi!=='string'||typeof SUPABASE_KEY!=='string'||
+       typeof XMLHttpRequest==='undefined'){
+      reject(Error('Сохранённое подключение iiko недоступно в браузере.'));
+      return;
+    }
+    const xhr=new XMLHttpRequest();
+    xhr.open('POST',planGuestApi,true);
+    xhr.responseType='text';xhr.timeout=timeoutMs;
+    xhr.setRequestHeader('Content-Type','application/json');
+    xhr.setRequestHeader('apikey',SUPABASE_KEY);
+    xhr.setRequestHeader('x-device-id',pair.deviceId);
+    xhr.setRequestHeader('x-browser-token',pair.token);
+    xhr.onload=()=>{
+      let result;
+      try{result=JSON.parse(String(xhr.responseText||'').trim())}
+      catch(e){
+        reject(Error('Не удалось прочитать список соответствий (HTTP '+xhr.status+')'));
+        return;
+      }
+      if(xhr.status<200||xhr.status>=300||!result?.ok){
+        reject(Error(result?.error||'Сервер соответствий вернул HTTP '+xhr.status));
+        return;
+      }
+      resolve(result);
+    };
+    xhr.onerror=()=>reject(Error('Соединение со справочником соответствий прервано'));
+    xhr.ontimeout=()=>reject(Error('Превышено время ожидания списка соответствий'));
+    xhr.onabort=()=>reject(Error('Чтение соответствий отменено'));
+    try{xhr.send(JSON.stringify({action,...extra}))}
+    catch(e){reject(Error('Не удалось запросить соответствия: '+String(e?.message||e)))}
+  });
+}
+async function iikoDraftReadMappings(){
+  // Unit-test/non-browser compatibility: existing authenticated read helper.
+  if(typeof XMLHttpRequest==='undefined')return await planGuestFetch('iiko_map_list');
+  try{
+    const whole=await iikoDraftMappingsXHR('iiko_map_list',{},8500);
+    if(!Array.isArray(whole.mappings))throw Error('Полный список соответствий повреждён');
+    return whole;
+  }catch(fullError){
+    const all=[],seen=new Set(),limit=12;
+    let total=null;
+    try{
+      for(let offset=0;offset<2000;offset+=limit){
+        const page=await iikoDraftMappingsXHR('iiko_map_list_page',{offset,limit},6500);
+        if(!Array.isArray(page?.mappings)||!Number.isSafeInteger(page.total)||
+           page.total<0||page.total>2000||page.offset!==offset||
+           (total!==null&&page.total!==total))
+          throw Error('Неполный ответ страницы соответствий iiko');
+        total=page.total;
+        if(!page.mappings.length&&offset<total)
+          throw Error('Пропущена часть списка соответствий');
+        for(const row of page.mappings){
+          if(!row?.source_key||seen.has(row.source_key))
+            throw Error('Повтор или пустой ключ соответствия');
+          seen.add(row.source_key);
+          all.push(row);
+        }
+        if(all.length===total)return {ok:true,mappings:all};
+        if(all.length>total)throw Error('Лишние соответствия в ответе сервера');
+      }
+      throw Error('Превышен размер сохранённого списка');
+    }catch(pageError){
+      // Last read-only recovery method for other browsers. Do not lose the
+      // earlier snapshot and never silently convert failures to an empty list.
+      try{return await planGuestFetch('iiko_map_list')}
+      catch(lastError){
+        throw Error('Нельзя прочитать сохранённые соответствия: '+
+          String(fullError?.message||fullError)+
+          '; короткие части: '+String(pageError?.message||pageError)+
+          '; запасной канал: '+String(lastError?.message||lastError));
+      }
+    }
+  }
+}
+
 function iikoDraftLoadMappings(){
   const device=typeof planGuestStored==='function'?planGuestStored():{deviceId:'',token:''};
   const deviceId=String(device.deviceId||'');
@@ -108,7 +193,7 @@ function iikoDraftLoadMappings(){
   iikoDraftInvalidate('Проверяю сохранённые соответствия на сервере. Ранее подтверждённые записи не удаляются…');
   const pending=(async()=>{
     try{
-      const response=await planGuestFetch('iiko_map_list');
+      const response=await iikoDraftReadMappings();
       if(!isCurrent())return;
       if(!Array.isArray(response?.mappings))throw Error('Сервер не вернул список сохранённых соответствий.');
       const fresh=new Map();
