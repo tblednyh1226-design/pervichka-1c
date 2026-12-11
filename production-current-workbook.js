@@ -117,9 +117,67 @@ async function currentWorkbookOpen(){
  }catch(e){currentWorkbookStatus('Не удалось открыть общий план: '+String(e.message||e)+'. Повторите открытие.');}
  finally{currentWorkbookBusy(false);}
 }
-function currentWorkbookEnter(){if(currentWorkbookPair())void currentWorkbookOpen();else currentWorkbookStatus('Выберите актуальный Excel. Для общего доступа с других устройств нужна сохранённая регистрация MAIN.');}
+function currentWorkbookEnter(){if(currentWorkbookPair())void currentWorkbookOpen();else{currentWorkbookStatus('Введите короткий пароль один раз, чтобы открыть общий файл и iiko.');currentWorkbookSetup();}}
+let shortAccessBusy=false;
+function shortAccessStatus(message){const el=document.getElementById('shortAccessStatus');if(el)el.textContent=message;}
 function currentWorkbookSetup(){
+ const panel=document.getElementById('shortAccessPanel');
+ if(!panel){currentWorkbookLegacySetup();return;}
+ panel.hidden=false;
+ const paired=Boolean(currentWorkbookPair());
+ document.getElementById('shortAccessGenerate').hidden=!paired;
+ document.getElementById('shortAccessLogin').hidden=paired;
+ shortAccessStatus(paired?'Доступ на этом устройстве уже сохранён. Создайте пароль для других устройств.':'Введите пароль, созданный на уже подключённом устройстве.');
+}
+function currentWorkbookLegacySetup(){
  productionSwitchTab('cooking');
  const details=document.getElementById('planBridgeOptional');
  if(details){details.hidden=false;details.open=true;details.scrollIntoView({behavior:'smooth'});}
+}
+async function shortAccessRequest(action,password=''){
+ if(shortAccessBusy)throw Error('Запрос уже выполняется');
+ shortAccessBusy=true;
+ const buttons=['shortAccessGenerateBtn','shortAccessLoginBtn'].map(id=>document.getElementById(id)).filter(Boolean);
+ buttons.forEach(b=>b.disabled=true);
+ const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),20000);
+ try{
+  const headers={'Content-Type':'application/json','apikey':SUPABASE_KEY};
+  if(action==='generate'){
+   const pair=currentWorkbookPair();if(!pair)throw Error('Сначала подключите это устройство');
+   headers['x-device-id']=pair.deviceId;headers['x-browser-token']=pair.token;
+  }
+  const response=await fetch(SUPABASE_URL+'/functions/v1/pomogator-short-access',{method:'POST',cache:'no-store',headers,body:JSON.stringify({action,...(action==='login'?{password}:{})}),signal:ac.signal});
+  const data=await response.json();
+  if(!response.ok||!data?.ok)throw Error(data?.error||'Ошибка сервера '+response.status);
+  return data;
+ }finally{clearTimeout(timer);shortAccessBusy=false;buttons.forEach(b=>b.disabled=false);}
+}
+async function shortAccessGenerate(){
+ if(shortAccessBusy)return;
+ const output=document.getElementById('shortAccessNewPassword');
+ if(output){output.value='';output.hidden=true;}
+ if(!window.confirm('Создать новый пароль для других устройств? Предыдущий короткий пароль перестанет работать для новых входов. Уже подключённые устройства сохранят доступ.'))return;
+ try{
+  shortAccessStatus('Создаю пароль…');
+  const data=await shortAccessRequest('generate');
+  if(!/^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/.test(data.password))throw Error('Некорректный ответ');
+  output.value=data.password;output.hidden=false;output.select();
+  shortAccessStatus('Скопируйте пароль и передайте только сотрудникам. Он показывается один раз.');
+ }catch(e){shortAccessStatus(String(e.message||e))}
+}
+async function shortAccessLogin(){
+ if(shortAccessBusy||currentWorkbookPair())return;
+ const field=document.getElementById('shortAccessPassword'),password=String(field?.value||'').trim();
+ if(!/^[A-HJ-NP-Z2-9]{10}$/.test(password.toUpperCase().replace(/[\s-]/g,''))){shortAccessStatus('Введите 10 символов пароля. Дефис необязателен.');return;}
+ try{
+  shortAccessStatus('Подключаю устройство…');
+  const data=await shortAccessRequest('login',password);
+  if(!/^[a-f0-9-]{36}$/i.test(data.device_id||'')||!/^[a-f0-9]{32}$/i.test(data.browser_token||''))throw Error('Некорректный ответ сервера');
+  localStorage.setItem('pomogator_guest_device_id',data.device_id);
+  localStorage.setItem('pomogator_guest_browser_token',data.browser_token);
+  field.value='';
+  if(typeof planBridgeRestoreSavedCode==='function')planBridgeRestoreSavedCode();
+  document.getElementById('shortAccessPanel').hidden=true;
+  await currentWorkbookOpen();
+ }catch(e){shortAccessStatus(String(e.message||e))}
 }
