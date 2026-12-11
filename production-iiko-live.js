@@ -359,6 +359,10 @@ async function iikoLiveConnect(){
   if(btn)btn.disabled=true;
   iikoLiveStatus('Подключаюсь к iikoServer, загружаю номенклатуру и склады…');
   try{
+    // Capture exact dish scope BEFORE the asynchronous request. A cooking
+    // date change during loading must trigger a new scoped check, not be
+    // incorrectly marked as included in the old response.
+    const requestScope=iikoLiveCurrentSourceKeys();
     const result=await iikoLiveGetCatalog();
     iikoLiveState.lastCatalogError='';
     if(!result.catalog?.length||!result.stores?.length)throw Error('iiko не вернула номенклатуру или список складов');
@@ -366,7 +370,7 @@ async function iikoLiveConnect(){
     iikoLiveState.stores=result.stores;
     iikoLiveState.mainDevice=planGuestStored().deviceId;
     iikoLiveState.catalogIsSubset=result.source==='iikoServer/pomogator-bridge';
-    iikoLiveState.catalogScopeKeys=iikoLiveCurrentSourceKeys();
+    iikoLiveState.catalogScopeKeys=requestScope;
     iikoLiveState.connected=true;
     iikoLiveRenderStores();
     if(!iikoDraftState.mappingLoaded||iikoDraftState.mappingDevice!==iikoLiveState.mainDevice)
@@ -407,7 +411,11 @@ async function iikoLiveConnect(){
 async function iikoLiveEnsureCatalog(){
  const pair=typeof planGuestStored==='function'?planGuestStored():null;
  if(!pair?.deviceId||!pair?.token)return;
- if(iikoLiveState.busy){await iikoLiveState.pendingConnect;return}
+ if(iikoLiveState.busy){
+   await iikoLiveState.pendingConnect;
+   // Re-check the current Excel day: it may have changed while that request
+   // was in flight. A resolved transfer request is not a verified cooking one.
+ }
  if(iikoLiveState.connected&&iikoLiveState.mainDevice===pair.deviceId&&iikoDraftState.catalogCount){
    const missingScope=iikoLiveState.catalogIsSubset&&
      [...iikoLiveCurrentSourceKeys()].some(key=>!iikoLiveState.catalogScopeKeys.has(key));
