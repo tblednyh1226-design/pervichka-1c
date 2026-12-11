@@ -455,6 +455,10 @@ function transferRender(){
  area.hidden=false;
  area.innerHTML=transferRenderMappingPanel()+'<h3>Документы перемещений — '+transferEscape(productionSheetName)+'</h3>'+
  '<p id="transferReadinessSummary" class="muted" role="status">Проверяю готовность документов…</p>'+
+ '<p id="transferDiagnosticStatus" class="muted" role="status"></p>'+
+ '<button type="button" onclick="transferCopyDiagnostic()">Скопировать диагностику перемещений</button>'+
+ '<p id="transferDiagnosticCopyStatus" class="muted"></p>'+
+ '<textarea id="transferDiagnosticText" hidden readonly rows="8" style="width:100%" aria-label="Диагностика Помогатора"></textarea>'+
  '<p class="muted">Перемещения отправляются в iiko в любом порядке, независимо друг от друга. '+
  'Кнопка блокируется сразу при запуске отправки, без проверки журнала iiko. '+
  'Большие пироги пересчитаны в куски ×8. Документы NEW, без проведения. '+
@@ -504,6 +508,53 @@ function transferDisabledReason(doc,i,key){
    return 'Нет сохранённого действующего кода MAIN для авторизации выгрузки.';
  return '';
 }
+// Visible, non-secret connection diagnostics for staff and developers.
+// Never print the 32-character MAIN token or unrelated browser storage.
+function transferDiagnosticStatus(){
+  const pair=typeof planGuestStored==='function'?planGuestStored():null;
+  const device=String(pair?.deviceId||'');
+  const st=typeof iikoDraftState!=='undefined'?iikoDraftState:null;
+  const current=st?.mappingDevice===device;
+  const saved=current?st.mappings.size:0;
+  let text='Привязка MAIN: '+(device?'…'+device.slice(-6):'не найдена')+
+    '; подключение iiko: '+(transferLive.connected?'установлено':'отсутствует')+
+    '; проверка: '+(transferLive.busy?'выполняется':st?.mappingLoading?'сопоставления загружаются':'завершена')+
+    '; номенклатура iiko: '+(st?.catalogCount||0)+
+    '; склады: '+transferLive.stores.length+
+    '; подтверждённые соответствия этого MAIN: '+
+    (current&&st.mappingLoaded?saved:'не проверены')+'.';
+  if(current&&st.mappingLoaded&&saved===0)
+    text+=' ВНИМАНИЕ: для этой регистрации MAIN нет сохранённых соответствий. Проверьте прежний код MAIN, а не сопоставляйте всё заново.';
+  if(st?.mappingError)text+=' Ошибка соответствий: '+st.mappingError;
+  if(transferLive.lastConnectionError)text+=' Ошибка iiko: '+transferLive.lastConnectionError;
+  return text;
+}
+async function transferCopyDiagnostic(){
+  const lines=[
+    'Проверка Помогатора / перемещения',
+    transferDiagnosticStatus(),
+    'Файл: '+String(typeof productionFileName!=='undefined'?productionFileName:''),
+    'Лист: '+String(typeof productionSheetName!=='undefined'?productionSheetName:''),
+    'Дата документа: '+String(document.getElementById('prodDocDate')?.value||''),
+    ...((typeof productionDocuments!=='undefined'?productionDocuments:[]).map((doc,i)=>
+      (i+1)+'. '+doc.source+' → '+doc.target+': '+
+      (transferDisabledReason(doc,i,transferLockKey(doc,i))||'готов к отправке')))
+  ];
+  const payload=lines.join('\n');
+  const status=document.getElementById('transferDiagnosticCopyStatus');
+  try{
+    if(!navigator.clipboard?.writeText)throw Error('Clipboard API недоступен');
+    await navigator.clipboard.writeText(payload);
+    if(status)status.textContent='Диагностика скопирована. В ней нет кода MAIN.';
+  }catch(e){
+    // For browsers without clipboard permission, show a selectable readonly
+    // field. No action silently posts internal data to any endpoint.
+    const textarea=document.getElementById('transferDiagnosticText');
+    if(textarea){textarea.hidden=false;textarea.value=payload;textarea.select();}
+    if(status)status.textContent='Диагностика показана ниже. Выделите текст и скопируйте.';
+  }
+}
+
 function transferRefreshSendButtons(){
  if(typeof productionDocuments==='undefined')return;
  let readyCount=0,blockedCount=0,confirmedCount=0;
@@ -527,6 +578,8 @@ function transferRefreshSendButtons(){
      if(blockerSamples.length<3)blockerSamples.push(doc.source+' → '+doc.target+': '+reason);
    }
  }
+ const diagnostic=document.getElementById('transferDiagnosticStatus');
+ if(diagnostic)diagnostic.textContent=transferDiagnosticStatus();
  const summary=document.getElementById('transferReadinessSummary');
  if(summary)summary.textContent='Готово к отправке: '+readyCount+
    ' из '+productionDocuments.length+' документов. Заблокировано: '+blockedCount+
