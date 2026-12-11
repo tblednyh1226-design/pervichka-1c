@@ -81,7 +81,9 @@ async function iikoLiveCall(action,extra={}){
             throw error;
           }
         }
-        throw Error('Результат отправки в iiko не подтверждён: ошибка чтения HTTP '+
+        throw Error(readonly?
+          'Не удалось прочитать часть справочника iiko (HTTP '+response.status+').':
+          'Результат отправки в iiko не подтверждён: ошибка чтения HTTP '+
           response.status+'. Проверьте документ в iiko до повторной попытки.');
       }
       let result;
