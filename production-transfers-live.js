@@ -171,7 +171,7 @@ function transferUnverifiedMappingSummary(){
  const validPair=Boolean(pair?.deviceId&&/^[0-9a-f]{32}$/i.test(String(pair.token||'')));
  const cached=state?.mappingDevice===pair?.deviceId?state.mappings.size:0;
  let reason='';
- if(!validPair)reason='В этом браузере нет сохранённой привязки MAIN. Для доступа к ранее подтверждённым соответствиям используйте прежний код MAIN. Сам компьютер MAIN включать не требуется.';
+ if(!validPair)reason='На этом браузере не настроен доступ к iiko. Ранее подтверждённые соответствия сохранены на сервере. Обратитесь к администратору.';
  else if(state?.mappingLoading||transferLive.busy)
    reason='Загружаю и сверяю сохранённые соответствия и номенклатуру iiko…';
  else if(state?.mappingError)reason=state.mappingError;
@@ -505,7 +505,7 @@ function transferDisabledReason(doc,i,key){
  try{transferDate()}catch(error){return 'Проверьте дату документа: '+String(error.message||error)}
  const pair=typeof planGuestStored==='function'?planGuestStored():null;
  if(!pair?.deviceId||!/^[0-9a-f]{32}$/i.test(String(pair.token||'')))
-   return 'Нет сохранённого действующего кода MAIN для авторизации выгрузки.';
+   return 'На этом браузере нет действующего разрешения на отправку в iiko.';
  return '';
 }
 // Visible, non-secret connection diagnostics for staff and developers.
@@ -683,7 +683,7 @@ async function transferConnect(isAutomatic=false){
 async function transferPost(doc){
  const pair=typeof planGuestStored==='function'?planGuestStored():null;
  if(!pair?.deviceId||!/^[0-9a-f]{32}$/i.test(pair.token||''))
-  throw Error('Не найден сохранённый код MAIN');
+  throw Error('На этом браузере не настроен доступ к iiko');
  const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),90000);
  try{
   const response=await fetch(TRANSFER_ENDPOINT,{method:'POST',cache:'no-store',
@@ -731,7 +731,7 @@ async function transferSend(index){
  // Only lock after prerequisites have passed and a real network send can start.
  const pair=typeof planGuestStored==='function'?planGuestStored():null;
  if(!pair?.deviceId||!/^[0-9a-f]{32}$/i.test(pair.token||'')){
-   transferStatus('Не найден действующий код MAIN. Отправка не начиналась.',true);
+   transferStatus('Нет разрешения на отправку в iiko. Отправка не начиналась.',true);
    return;
  }
  // One-attempt lock: starts at dispatch, remains blocked whatever the response.
