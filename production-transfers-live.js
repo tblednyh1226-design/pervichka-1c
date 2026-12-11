@@ -358,6 +358,7 @@ function transferStore(di,kind){
 // Re-rendering a failed connection must never start another network request.
 // A user can always retry explicitly with the "Обновить ..." button.
 function transferEnsureCatalog(){
+ if(typeof currentWorkbookApplying!=='undefined'&&currentWorkbookApplying)return;
  if(typeof productionDocuments==='undefined'||!productionDocuments.length||
     transferLive.connected||transferLive.busy)return;
  const pair=typeof planGuestStored==='function'?planGuestStored():null;
@@ -611,6 +612,7 @@ async function transferConnect(isAutomatic=false){
    // Manual refresh explicitly re-fetches it, but a normal Excel import does
    // not repeat successful requests merely because another tab was opened.
    if(!isAutomatic||!iikoLiveState.connected||
+      (iikoLiveState.catalogIsSubset&&typeof iikoLiveCurrentSourceKeys==='function'&&[...iikoLiveCurrentSourceKeys()].some(key=>!iikoLiveState.catalogScopeKeys.has(key)))||
       iikoLiveState.mainDevice!==pair.deviceId||
       !iikoDraftState.catalogCount||!iikoLiveState.stores.length){
      await iikoLiveConnect();
