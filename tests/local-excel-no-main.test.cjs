@@ -6,12 +6,12 @@ const vm=require('node:vm');
 const html=fs.readFileSync('index.html','utf8');
 const bridge=fs.readFileSync('production-bridge.js','utf8');
 const tabs=fs.readFileSync('production-tabs.js','utf8');
-const extract=html.slice(html.indexOf('id="productionPanelTransfers"'),
- html.indexOf('<h3>Шаг 2. Проверка перемещений'));
-assert.ok(extract.includes('id="transferMainOptional"'));
-assert.ok(extract.indexOf('id="prodfile"')<extract.indexOf('id="transferMainOptional"'),
- 'Local Excel must be shown before optional MAIN tools');
-assert.match(extract,/Работа без кодов/);
+const shared=html.slice(html.indexOf('id="currentWorkbookCard"'),html.indexOf('class="production-tabs"'));
+assert.match(shared,/id="currentWorkbookFile"/,'One common upload input');
+assert.match(shared,/id="currentWorkbookOpen"/,'Other devices can reopen the shared plan');
+assert.ok(html.indexOf('id="currentWorkbookCard"')<html.indexOf('id="productionPanelCooking"'),'Shared plan appears above both document tabs');
+assert.match(html,/<div class="card" id="manualMorningPlan" hidden>/,'Legacy morning uploader is not visible');
+assert.match(html,/<input id="prodfile"[^>]*hidden>/,'Legacy separate transfer input is not visible');
 assert.match(html,/<details id="planBridgeOptional" hidden/);
 assert.match(html,/<details id="transferMainOptional" hidden/);
 assert.match(html,/id="morningManualBrowseBtn"/);
