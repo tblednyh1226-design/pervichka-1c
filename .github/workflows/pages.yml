@@ -26,8 +26,10 @@ jobs:
           for f in app.js production-morning.js production-bridge.js production-iiko-export.js production-iiko-live.js production-iiko.js production-tabs.js production-transfers-live.js customer-invoices.js; do
             node --check "$f"
           done
-      - name: Test production date selection
-        run: node tests/production-dates.test.cjs
+      - name: Test production dates and manual Excel upload
+        run: |
+          node tests/production-dates.test.cjs
+          node tests/manual-excel-upload.test.cjs
       - uses: actions/configure-pages@v5
         with:
           enablement: true
