@@ -387,11 +387,16 @@ function morningMappedStatus(name){
   const matchingDevice=Boolean(state?.mappingDevice===device&&device);
   const key=typeof iikoDraftSourceKey==='function'?iikoDraftSourceKey(name):morningNorm(name);
   const saved=matchingDevice?state?.mappings?.get(key):null;
-  if(!state?.mappingLoaded||!state?.catalogCount||
-     typeof iikoDraftResolveProduct!=='function'){
-    return saved?.target_name?
-      {label:'Сохранено в MAIN: '+saved.target_name+' (проверяется)',state:'saved'}:
-      {label:'Ожидает загрузки номенклатуры iiko',state:'pending'};
+  const live=typeof iikoLiveState!=='undefined'?iikoLiveState:null;
+  const catalogVerified=Boolean(state?.mappingLoaded&&state.catalogCount&&
+    live?.connected&&live.mainDevice===device&&
+    typeof iikoDraftResolveProduct==='function');
+  if(!catalogVerified){
+    if(saved?.target_name)
+      return {label:'Сохранено в MAIN: '+saved.target_name+' (ожидает проверки iiko)',state:'saved'};
+    if(live?.lastCatalogError)
+      return {label:'Не проверено: справочник iiko недоступен',state:'pending'};
+    return {label:'Ожидает загрузки справочника iiko',state:'pending'};
   }
   const found=iikoDraftResolveProduct({name});
   if(found.product)return {label:found.product.name,state:'matched'};
@@ -423,8 +428,14 @@ function morningRefreshMatchLabels(){
     if(saved)detail.push(saved+' сохранено в MAIN, но ещё требует проверки актуального ID');
     if(pending)detail.push(pending+' ожидает загрузки справочника');
     if(missing)detail.push(missing+' без подтверждённого соответствия');
+    const live=typeof iikoLiveState!=='undefined'?iikoLiveState:null;
+    const failure=String(live?.lastCatalogError||'');
     summary.textContent=detail.join(' · ')+
-      '. Это предварительный просмотр; для отправки сверка выполняется ниже.';
+      (failure?' · Справочник iiko не загрузился: '+failure.slice(0,240):
+        '. Это предварительный просмотр; для отправки сверка выполняется ниже.');
+    summary.style.color=failure?'#b42318':'';
+    const retry=document.getElementById('morningRetryCatalogBtn');
+    if(retry)retry.hidden=!failure;
   }
 }
 function morningPrintResult(){
@@ -460,7 +471,8 @@ function morningPrintResult(){
   const conversionNote=slices.length?'<p><b>Большие пироги:</b> '+morningEscape(convertedPies)+
     ' пирогов × 8 = '+morningEscape(convertedPieces)+' кусков. В акты включены куски.</p>':'';
   area.innerHTML='<p>Дата актов: <b>'+r.date.day+'.'+r.date.month+'.'+r.date.year+'</b>. Вкладка: <b>'+morningEscape(r.sheet)+'</b>. Источник количеств — iiko (столбец <b>'+morningEscape(r.selected.label)+'</b>).</p>'+warnings+conversionNote+
-    '<p id="morningMatchingSummary" class="muted" role="status"></p>'+cards;
+    '<p id="morningMatchingSummary" class="muted" role="status"></p>'+
+    '<button id="morningRetryCatalogBtn" type="button" hidden onclick="iikoLiveConnect()">Повторить проверку справочника iiko</button>'+cards;
   morningRefreshMatchLabels();
   status.textContent='Предпросмотр готов. Это НЕ документы iiko. Никаких перемещений, расходных и проведения.';
   if(typeof iikoDraftAutoCheck==='function')iikoDraftAutoCheck();
