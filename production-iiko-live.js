@@ -5,6 +5,10 @@ const iikoLiveState={busy:false,pendingConnect:null,resolveConnect:null,stores:[
 function iikoLiveStatus(text,isError=false){
   const el=document.getElementById('iikoLiveStatus');
   if(el){el.textContent=text;el.style.color=isError?'#b42318':''}
+  // The cooking preview is above the iiko controls: show live connection
+  // progress beside the 39 rows rather than leaving "0 checked" unexplained.
+  const preview=document.getElementById('morningCatalogConnectionStatus');
+  if(preview){preview.textContent=text;preview.style.color=isError?'#b42318':'#475467'}
 }
 // The paired MAIN code is the only credential needed for this guest workflow.
 // The server validates this 32-character secret on EVERY catalog/upload request.
@@ -199,8 +203,53 @@ async function iikoLiveGetCatalog(){
       };
       return validFull(converted);
     }catch(error){
-      iikoLiveStatus('Канал Помогатора временно недоступен: '+
-        String(error?.message||error)+'. Проверяю прямое подключение…');
+      iikoLiveStatus('Полный ответ не прочитан: '+String(error?.message||error)+
+        '. Получаю маленькие части справочника через Помогатор…');
+      // When a browser receives HTTP 200 but loses a 6 KB response body,
+      // use 12-row (~1 KB) pages from the SAME authenticated relay.
+      const pages=[],ids=new Set(),stores=[];
+      const limit=12,max=20000;
+      let total=null;
+      try{
+        for(let offset=0;offset<max;offset+=limit){
+          const page=await iikoLiveReadViaXHR('iiko_catalog_bridge',{
+            source_keys:[...sourceKeys],page:true,offset,limit
+          },main,8000,planGuestApi);
+          if(page.format!=='rows-v1'||!Array.isArray(page.catalog)||
+             !Number.isSafeInteger(page.total)||page.total<1||
+             page.total>max||page.offset!==offset)
+            throw Error('Ошибка порядка или количества страниц справочника');
+          if(total!==null&&total!==page.total)
+            throw Error('Справочник изменился во время проверки');
+          total=page.total;
+          if(offset===0){
+            if(!Array.isArray(page.stores)||!page.stores.length)
+              throw Error('Не получен список складов iiko');
+            for(const row of page.stores){
+              if(!Array.isArray(row)||row.length!==3)
+                throw Error('Некорректная запись склада');
+              stores.push({id:row[0],name:row[1],code:row[2]});
+            }
+          }
+          if(!page.catalog.length)throw Error('Получена пустая часть справочника');
+          for(const row of page.catalog){
+            if(!Array.isArray(row)||row.length!==4||!row[0]||ids.has(row[0]))
+              throw Error('Пустой или повторяющийся ID блюда');
+            ids.add(row[0]);pages.push({id:row[0],name:row[1],article:row[2],type:row[3]});
+          }
+          if(pages.length>total)throw Error('Получено слишком много позиций');
+          if(pages.length===total){
+            return validFull({ok:true,source:'iikoServer/pomogator-bridge',
+              catalog:pages,stores,count:pages.length});
+          }
+          iikoLiveStatus('Через Помогатор проверено '+pages.length+' из '+total+' блюд iiko…');
+        }
+        throw Error('Превышен допустимый размер справочника');
+      }catch(pageError){
+        iikoLiveStatus('Не удалось получить справочник даже частями: '+
+          String(pageError?.message||pageError)+
+          '. Проверяю резервный прямой канал…');
+      }
     }
   }
   // Primary path: one compact response with all IDs, names, articles, types
@@ -410,11 +459,21 @@ async function iikoLiveConnect(){
 // No act is ever sent or posted without the administrator's separate action.
 async function iikoLiveEnsureCatalog(){
  const pair=typeof planGuestStored==='function'?planGuestStored():null;
- if(!pair?.deviceId||!pair?.token)return;
+ if(!pair?.deviceId||!/^[a-f0-9]{32}$/i.test(String(pair?.token||''))){
+   const explanation='Нет действующего сохранённого кода MAIN для сверки с iiko. Сам файл Excel можно читать вручную, но соответствия и склады требуют подключения к серверу. Если код уже сохранён на другом рабочем устройстве, здесь его нужно подключить.';
+   iikoLiveState.lastCatalogError=explanation;
+   iikoLiveStatus(explanation,true);
+   if(typeof morningRefreshMatchLabels==='function')morningRefreshMatchLabels();
+   return;
+ }
  if(iikoLiveState.busy){
    await iikoLiveState.pendingConnect;
-   // Re-check the current Excel day: it may have changed while that request
-   // was in flight. A resolved transfer request is not a verified cooking one.
+   // A concurrent attempt already checked the same connection. Never start
+   // a second full chain immediately after a failed attempt.
+   if(!iikoLiveState.connected){
+     if(typeof morningRefreshMatchLabels==='function')morningRefreshMatchLabels();
+     return;
+   }
  }
  if(iikoLiveState.connected&&iikoLiveState.mainDevice===pair.deviceId&&iikoDraftState.catalogCount){
    const missingScope=iikoLiveState.catalogIsSubset&&
