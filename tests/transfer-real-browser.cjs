@@ -94,8 +94,18 @@ try{
      headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Content-Type':'application/json'},
      body:JSON.stringify(output)});
  });
- await page.goto('http://127.0.0.1:8765/index.html',{waitUntil:'domcontentloaded',timeout:60000});
+ const v2=process.env.POMOGATOR_TEST_V2==='1';
+ await page.goto('http://127.0.0.1:8765/'+(v2?'pomogator-v2.html':'index.html'),{waitUntil:'domcontentloaded',timeout:60000});
  await page.waitForFunction(()=>typeof transferRender==='function'&&typeof iikoLiveConnect==='function',{timeout:20000});
+ if(v2){
+  await page.waitForFunction(()=>typeof v2Navigate==='function'&&!document.getElementById('iiko').hidden);
+  await page.locator('.side-nav [data-view="transfers"]').click();
+  assert.ok(await page.locator('#productionPanelTransfers').isVisible());
+  assert.equal(await page.locator('#customerInvoicesCard').isVisible(),false);
+  await page.locator('.side-nav [data-view="invoices"]').click();
+  assert.ok(await page.locator('#customerInvoicesCard').isVisible());
+  await page.locator('.side-nav [data-view="transfers"]').click();
+ }
  // Inject five documents into the REAL page state, then exercise the REAL
  // rendering and fetching functions. Chrome owns the DOM and timers.
  await page.evaluate(docs=>{
@@ -139,6 +149,20 @@ try{
  assert.ok(calls.filter(x=>x.action==='iiko_map_list').length>=1);
  const fingerprint=await page.locator('#transferDiagnosticStatus').innerText();
  assert.match(fingerprint,/подтверждённые соответствия этого MAIN: 56/);
+ if(v2){
+  await page.locator('.side-nav [data-view="mappings"]').click();
+  assert.ok(await page.locator('#iikoDraftSavedMappings').isVisible());
+  assert.match(await page.locator('#iikoDraftSavedMappings').innerText(),/56/);
+  await page.locator('.side-nav [data-view="journal"]').click();
+  assert.ok(await page.locator('#v2JournalCard').isVisible());
+  await page.locator('.side-nav [data-view="diagnostics"]').click();
+  assert.match(await page.locator('#v2DiagnosticsText').innerText(),/Справочник: 56 позиций/);
+  await page.locator('.side-nav [data-view="cooking"]').click();
+  assert.ok(await page.locator('#productionPanelCooking').isVisible());
+  assert.ok(await page.locator('#iikoLiveSendBK').isVisible());
+  assert.ok(await page.locator('#iikoLiveSendPK').isVisible());
+  assert.equal(calls.filter(x=>/upload/.test(x.action)).length,0);
+ }
  // Opening cooking acts for another date must expand the live catalogue.
  await page.evaluate(()=>{
    // Make the actual production section visible before measuring column widths.
