@@ -57,7 +57,7 @@ function iikoLiveReadViaXHR(action,extra,main,timeoutMs=60000,endpoint=IIKO_LIVE
     catch(e){reject(Error('Не удалось запустить резервный запрос: '+String(e?.message||e)))}
   });
 }
-async function iikoLiveCall(action,extra={}){
+async function iikoLiveCall(action,extra={},readTimeoutMs=60000){
   const main=typeof planGuestStored==='function'?planGuestStored():null;
   if(!main?.deviceId||!/^[0-9a-f]{32}$/i.test(String(main.token||'')))
     throw Error('На этом браузере нет действующего разрешения на обмен с iiko. Обратитесь к администратору.');
@@ -67,7 +67,7 @@ async function iikoLiveCall(action,extra={}){
   const attempts=action==='catalog_page'?1:readonly?2:1;
   for(let attempt=0;attempt<attempts;attempt++){
     const controller=new AbortController();
-    const timeout=setTimeout(()=>controller.abort(),readonly?60000:90000);
+    const timeout=setTimeout(()=>controller.abort(),readonly?Math.max(1000,Math.min(60000,readTimeoutMs)):90000);
     try{
       const response=await fetch(IIKO_LIVE_ENDPOINT,{
         method:'POST',cache:'no-store',redirect:'error',
@@ -181,13 +181,15 @@ async function iikoLiveGetCatalog(){
   // through the Pomogator project, which already serves saved correspondences.
   // The relay verifies the MAIN token and the current LIVE iiko catalogue,
   // then returns ONLY IDs used by the current Excel + plausible name matches.
+  const catalogueDeadline=Date.now()+900000; // 15 minutes for all read channels together
+  const remainingTime=()=>Math.max(0,catalogueDeadline-Date.now());
   const sourceKeys=iikoLiveCurrentSourceKeys();
   if(sourceKeys.size&&typeof planGuestApi==='string'){
     // Start with tiny responses: server logs show successful fast requests,
     // but some browsers fail to receive larger response bodies. Retry only
     // individual READ requests, never the document submission.
     const source_keys=[...sourceKeys],max=20000,limit=6;
-    const deadline=Date.now()+600000;
+    const deadline=Math.min(catalogueDeadline,Date.now()+600000);
     const pageRead=async(offset)=>{
       const extra={source_keys,page:true,offset,limit};
       let lastError;
@@ -260,7 +262,8 @@ async function iikoLiveGetCatalog(){
   iikoLiveStatus('Получаю компактный справочник iiko одним запросом…');
   let compactError=null;
   try{
-    const compact=await iikoLiveReadViaXHR('catalog_compact',{},main,60000);
+    if(remainingTime()<1000)throw Error('Истёк общий лимит загрузки справочника (15 минут)');
+    const compact=await iikoLiveReadViaXHR('catalog_compact',{},main,Math.min(60000,remainingTime()));
     if(compact.format!=='rows-v1'||!Array.isArray(compact.catalog)||
        !Array.isArray(compact.stores))
       throw Error('Неверный формат компактного справочника iiko.');
@@ -287,7 +290,8 @@ async function iikoLiveGetCatalog(){
   try{
     // One fast request with a hard browser timeout, instead of many long
     // fetch() reads. The full response is read-only and can be retried safely.
-    return validFull(await iikoLiveReadViaXHR('catalog',{},main));
+    if(remainingTime()<1000)throw Error('Истёк общий лимит загрузки справочника (15 минут)');
+    return validFull(await iikoLiveReadViaXHR('catalog',{},main,Math.min(60000,remainingTime())));
   }catch(error){
     fullError=String(error?.message||error);
     iikoLiveStatus('Полный справочник не прочитан ('+fullError+
@@ -295,7 +299,7 @@ async function iikoLiveGetCatalog(){
   }
   // Bound the entire read-only fallback. If the browser/network keeps
   // dropping responses, stop with an actionable error instead of spinning.
-  const deadline=Date.now()+600000;
+  const deadline=catalogueDeadline;
   const limit=120,maximum=20000,stores=[];
   const products=[],ids=new Set();
   let total=null;
@@ -312,7 +316,7 @@ async function iikoLiveGetCatalog(){
       try{
         if(Date.now()>=deadline)
           throw Error('Время ожидания справочника истекло.');
-        page=await iikoLiveCall('catalog_page',{offset,limit});
+        page=await iikoLiveCall('catalog_page',{offset,limit},Math.max(1000,deadline-Date.now()));
       }catch(fetchError){
         // Retry only this read-only page, retaining all validated earlier pages.
         // Never repeat an iiko document submission.
