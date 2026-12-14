@@ -3,6 +3,8 @@
 const currentWorkbookState={bytes:null,name:'',version:'',deviceId:'',busy:false,savedAt:null};
 let currentWorkbookApplying=false;
 const currentWorkbookLimit=15000000;
+// V2 deliberately keeps production Excel on this device only.
+function currentWorkbookLocalOnly(){return document.body?.dataset?.workbookStorage==='local';}
 function currentWorkbookStatus(text){const e=document.getElementById('currentWorkbookStatus');if(e)e.textContent=text;}
 function currentWorkbookPair(){const p=typeof planGuestStored==='function'?planGuestStored():null;return p?.deviceId&&/^[a-f0-9]{32}$/i.test(p.token||'')?p:null;}
 function currentWorkbookBusy(value){
@@ -12,6 +14,7 @@ function currentWorkbookBusy(value){
  }
 }
 async function currentWorkbookRequest(action,extra={},body=null,binary=false,relay=false){
+ if(currentWorkbookLocalOnly())throw Error('Общий Excel отключён');
  const pair=currentWorkbookPair();if(!pair)throw Error('На этом устройстве не настроен доступ к общему плану');
  const url=new URL(relay?'https://rgluzdxikpagugpmusbp.supabase.co/functions/v1/pomogator-workbook-relay':SUPABASE_URL+'/functions/v1/pomogator-current-workbook');
  url.searchParams.set('action',action);
@@ -112,7 +115,7 @@ function currentWorkbookApply(bytes,name,meta={}){
   if(invoiceStatus)invoiceStatus.textContent='Общий план обновлён. Сформируйте накладные за выбранную дату.';
   if(typeof invoiceKeys!=='undefined')invoiceKeys=new Set();
   morningPrepareFromBytes(bytes,name);
-  morningSetSource(meta.version?'Актуальный общий план':'Локальный план, не сохранён на сервере',meta.saved_at||null);
+  morningSetSource(meta.version?'Актуальный общий план':currentWorkbookLocalOnly()?'План производства':'Локальный план, не сохранён на сервере',meta.saved_at||null);
   productionLoadIndependentBook(bytes,name);
   Object.assign(currentWorkbookState,{bytes,name,version:meta.version||'',deviceId:currentWorkbookPair()?.deviceId||'',savedAt:meta.saved_at||null});
  }finally{currentWorkbookApplying=false}
@@ -130,6 +133,8 @@ async function currentWorkbookUpload(input){
 }
 async function currentWorkbookUploadFile(file,saveShared=!document.getElementById('currentWorkbookLocalMode')?.checked){
  if(!file||currentWorkbookState.busy)return false;
+ const localOnly=currentWorkbookLocalOnly();
+ if(localOnly)saveShared=false;
  currentWorkbookBusy(true);
  let selectedBytes=null;
  try{
@@ -139,7 +144,7 @@ async function currentWorkbookUploadFile(file,saveShared=!document.getElementByI
   // Local operation must not wait for the office internet or cloud upload.
   if(currentWorkbookState.bytes!==bytes||currentWorkbookState.name!==file.name)currentWorkbookApply(bytes,file.name);
   currentWorkbookStatus('Excel открыт. Можно работать с документами; общая копия ещё не сохранена.');
-  if(!saveShared){currentWorkbookStatus('Локальный план открыт: '+file.name+'. Можно формировать документы. Общее сохранение — отдельной кнопкой.');return true;}
+  if(!saveShared){currentWorkbookStatus(localOnly?'Загружен: '+file.name:'Локальный план открыт: '+file.name+'. Можно формировать документы. Общее сохранение — отдельной кнопкой.');return true;}
   const pair=currentWorkbookPair();
   if(!pair){
    currentWorkbookStatus('Excel открыт локально, но НЕ сохранён для других устройств. Настройте доступ к MAIN и загрузите файл повторно.');
@@ -155,6 +160,7 @@ async function currentWorkbookUploadFile(file,saveShared=!document.getElementByI
   currentWorkbookStatus(currentWorkbookDescribe(result));
   return true;
  }catch(e){
+  if(localOnly){currentWorkbookStatus('Ошибка загрузки Excel: '+String(e.message||e));return false;}
   const local=Boolean(selectedBytes&&currentWorkbookState.bytes===selectedBytes&&!currentWorkbookState.version);
   currentWorkbookStatus('Не удалось подтвердить загрузку общего плана: '+String(e.message||e)+(local?'. Excel открыт только на этом устройстве; на сервере не подтверждён.':'')+'. Нажмите «Открыть актуальный файл», чтобы проверить, что сохранено на сервере.');return false;
  }
@@ -176,6 +182,7 @@ async function currentWorkbookDownload(meta){
  }catch(e){return await currentWorkbookRequest('download',{version:meta.version},null,true)}
 }
 async function currentWorkbookOpen(){
+ if(currentWorkbookLocalOnly()){currentWorkbookStatus('Выберите Excel с компьютера.');return;}
  if(currentWorkbookState.busy)return;
  const pair=currentWorkbookPair();
  if(!pair){currentWorkbookStatus('Чтобы открыть общий файл, подключите это устройство к той же регистрации MAIN. Локальный Excel можно выбрать без подключения.');return;}
@@ -202,12 +209,13 @@ function currentWorkbookChoose(){
  if(input&&!input.disabled){input.value='';input.click();}
 }
 async function currentWorkbookSaveCurrent(){
+ if(currentWorkbookLocalOnly())return false;
  const {bytes,name,version}=currentWorkbookState;
  if(!bytes){currentWorkbookStatus('Сначала выберите Excel.');return;}
  if(version){currentWorkbookStatus('Этот Excel уже сохранён на сервере.');return;}
  return await currentWorkbookUploadFile({name,size:bytes.byteLength,arrayBuffer:async()=>bytes},true);
 }
-function currentWorkbookEnter(){if(document.getElementById('currentWorkbookLocalMode')?.checked){currentWorkbookStatus(currentWorkbookState.bytes?'План открыт: '+currentWorkbookState.name+'. Можно работать с документами.':'Рабочий режим: выберите Excel с компьютера. Облако не требуется.');return;}if(currentWorkbookState.bytes&&!currentWorkbookState.version){currentWorkbookStatus('Локальный Excel открыт. Общая копия не подтверждена; можно продолжать работу.');return;}if(currentWorkbookPair())void currentWorkbookOpen();else{currentWorkbookStatus('Введите короткий пароль один раз, чтобы открыть общий файл и iiko.');currentWorkbookSetup();}}
+function currentWorkbookEnter(){if(currentWorkbookLocalOnly()){currentWorkbookStatus(currentWorkbookState.bytes?'Загружен: '+currentWorkbookState.name:'Выберите Excel с компьютера.');return;}if(document.getElementById('currentWorkbookLocalMode')?.checked){currentWorkbookStatus(currentWorkbookState.bytes?'План открыт: '+currentWorkbookState.name+'. Можно работать с документами.':'Рабочий режим: выберите Excel с компьютера. Облако не требуется.');return;}if(currentWorkbookState.bytes&&!currentWorkbookState.version){currentWorkbookStatus('Локальный Excel открыт. Общая копия не подтверждена; можно продолжать работу.');return;}if(currentWorkbookPair())void currentWorkbookOpen();else{currentWorkbookStatus('Введите короткий пароль один раз, чтобы открыть общий файл и iiko.');currentWorkbookSetup();}}
 let shortAccessBusy=false;
 function shortAccessStatus(message){const el=document.getElementById('shortAccessStatus');if(el)el.textContent=message;}
 function currentWorkbookSetup(){
@@ -268,6 +276,9 @@ async function shortAccessLogin(){
   field.value='';
   if(typeof planBridgeRestoreSavedCode==='function')planBridgeRestoreSavedCode();
   document.getElementById('shortAccessPanel').hidden=true;
-  await currentWorkbookOpen();
+  if(currentWorkbookLocalOnly()){
+   if(typeof iikoDraftLoadMappings==='function')await iikoDraftLoadMappings();
+   if(currentWorkbookState.bytes&&typeof iikoLiveEnsureCatalog==='function')void iikoLiveEnsureCatalog();
+  }else await currentWorkbookOpen();
  }catch(e){shortAccessStatus(String(e.message||e))}
 }
