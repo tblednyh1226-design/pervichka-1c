@@ -624,6 +624,7 @@ function iikoDraftDownloadMismatches(){
   XLSX.writeFile(wb,'несовпадения_iiko_'+r.date.iso+'.xlsx');
 }
 function iikoDraftReloadPlan(){
+  if(typeof currentWorkbookChoose==='function')return currentWorkbookChoose();
   const file=document.getElementById('prodfile');
   if(!file)throw Error('Поле загрузки Excel не найдено');
   file.value=''; // Same name after edit should still trigger change.
