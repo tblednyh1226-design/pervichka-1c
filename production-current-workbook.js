@@ -62,7 +62,11 @@ function currentWorkbookDescribe(meta){
  return 'Актуальный общий файл: '+meta.file_name+(time?' · сохранён '+time+' (МСК)':'')+'. Доступен на других подключённых устройствах.';
 }
 async function currentWorkbookUpload(input){
- const file=input?.files?.[0];if(!file||currentWorkbookState.busy)return;
+ try{return await currentWorkbookUploadFile(input?.files?.[0]);}
+ finally{if(input)input.value='';}
+}
+async function currentWorkbookUploadFile(file){
+ if(!file||currentWorkbookState.busy)return false;
  currentWorkbookBusy(true);
  try{
   if(file.size>currentWorkbookLimit)throw Error('Файл больше 15 МБ');
@@ -72,15 +76,18 @@ async function currentWorkbookUpload(input){
   if(!pair){
    currentWorkbookApply(bytes,file.name);
    currentWorkbookStatus('Excel открыт локально, но НЕ сохранён для других устройств. Настройте доступ к MAIN и загрузите файл повторно.');
-   return;
+   if(typeof currentWorkbookSetup==='function')currentWorkbookSetup();
+   return false;
   }
   currentWorkbookStatus('Сохраняю общий план: '+file.name+'…');
   const result=await currentWorkbookRequest('save',{name:file.name},bytes);
+  if(!result.version||result.file_name!==file.name||result.size_bytes!==bytes.byteLength||!result.saved_at)throw Error('Сервер не подтвердил сохранение файла');
   if(currentWorkbookPair()?.deviceId!==pair.deviceId)throw Error('Доступ изменился во время сохранения');
   currentWorkbookApply(bytes,file.name,result);
   currentWorkbookStatus(currentWorkbookDescribe(result));
- }catch(e){currentWorkbookStatus('Не удалось подтвердить загрузку общего плана: '+String(e.message||e)+'. Нажмите «Открыть актуальный файл», чтобы проверить, что сохранено на сервере.');}
- finally{input.value='';currentWorkbookBusy(false);}
+  return true;
+ }catch(e){currentWorkbookStatus('Не удалось подтвердить загрузку общего плана: '+String(e.message||e)+'. Нажмите «Открыть актуальный файл», чтобы проверить, что сохранено на сервере.');return false;}
+ finally{currentWorkbookBusy(false);}
 }
 async function currentWorkbookDownload(meta){
  const href=new URL(meta.download_url);
@@ -116,6 +123,12 @@ async function currentWorkbookOpen(){
   currentWorkbookStatus(currentWorkbookDescribe(meta));
  }catch(e){currentWorkbookStatus('Не удалось открыть общий план: '+String(e.message||e)+'. Повторите открытие.');}
  finally{currentWorkbookBusy(false);}
+}
+function currentWorkbookChoose(){
+ const card=document.getElementById('currentWorkbookCard');
+ if(card)card.scrollIntoView({behavior:'smooth',block:'start'});
+ const input=document.getElementById('currentWorkbookFile');
+ if(input&&!input.disabled){input.value='';input.click();}
 }
 function currentWorkbookEnter(){if(currentWorkbookPair())void currentWorkbookOpen();else{currentWorkbookStatus('Введите короткий пароль один раз, чтобы открыть общий файл и iiko.');currentWorkbookSetup();}}
 let shortAccessBusy=false;
