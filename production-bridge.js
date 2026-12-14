@@ -425,6 +425,11 @@ async function planBridgeImportDownload(url,label,jobId,sourceReadyAt=null){
   planBridgeFileName='ПЛАН ПРОИЗВОДСТВА.xlsx';
   const download=document.getElementById('planBridgeDownloadBtn');
   if(download)download.hidden=false;
+  if(typeof currentWorkbookUploadFile==='function'){
+    const saved=await currentWorkbookUploadFile({name:planBridgeFileName,size:bytes.byteLength,arrayBuffer:async()=>bytes});
+    planBridgeStatus(saved?'Получен и сохранён общий актуальный Excel.':'Общий Excel не сохранён. Проверьте статус в верхнем блоке.',!saved);
+    return;
+  }
   planBridgeStatus('Excel получен ('+(bytes.byteLength/1048576).toFixed(1)+' МБ). Открываю выбранный день…');
   await new Promise(resolve=>setTimeout(resolve,0));
   const sourceDate=sourceReadyAt?new Date(sourceReadyAt):null;
@@ -443,6 +448,7 @@ async function planBridgeImportDownload(url,label,jobId,sourceReadyAt=null){
   }
 }
 async function planBridgeLoadLatest(){
+  if(typeof currentWorkbookOpen==='function')return await currentWorkbookOpen();
   if(planBridgeBusy)return;
   planBridgeBusy=true;
   const btn=document.getElementById('planBridgeLatestBtn');
