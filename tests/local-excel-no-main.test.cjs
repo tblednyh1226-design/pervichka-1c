@@ -179,3 +179,33 @@ vm.runInContext(currentSrc+'\n'+
  assert.equal(vm.runInContext('currentWorkbookState.name',ctx),'large.xlsx');
  console.log('Large workbook: chunked upload, single-part XHR retry, SHA-256, server acknowledgement passed');
 })().catch(err=>{console.error(err);process.exitCode=1});
+
+
+// The temporary workday mode must not consume the network for shared Excel.
+// The operator may still save the currently open plan explicitly.
+(async()=>{
+ const nodes=new Map();
+ const node=id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',disabled:false,checked:id==='currentWorkbookLocalMode',replaceChildren(){}});return nodes.get(id)};
+ let requests=0,applied=0;
+ const source=new Uint8Array([80,75,3,4,0,1]).buffer;
+ const local=vm.createContext({
+  document:{getElementById:node},console,Date,Intl,URL,AbortController,setTimeout,clearTimeout,
+  SUPABASE_URL:'https://demo.supabase.co',SUPABASE_KEY:'mock',
+  planGuestStored:()=>({deviceId:'11111111-1111-4111-8111-111111111111',token:'a'.repeat(32)}),
+  XLSX:{read:()=>({SheetNames:['14.12Пн']})},morningParseSheetDate:()=>true,
+  morningPrepareFromBytes(){applied++},morningSetSource(){},productionClearSource(){},productionLoadIndependentBook(){applied++},iikoLiveEnsureCatalog(){},
+  fetch:async()=>{requests++;return {ok:true,json:async()=>({ok:true,file_name:'workday.xlsx',size_bytes:source.byteLength,version:'v1.xlsx',saved_at:'2026-12-14T05:30:00Z'})}}
+ });
+ vm.runInContext(currentSrc,local);
+ local.currentWorkbookEnter();
+ assert.equal(requests,0,'Opening production in workday mode must not query cloud');
+ assert.equal(await local.currentWorkbookUploadFile({name:'workday.xlsx',size:source.byteLength,arrayBuffer:async()=>source}),true);
+ assert.equal(applied,2,'Both workflows immediately get same local workbook');
+ assert.equal(requests,0,'Selecting Excel in workday mode must not upload');
+ assert.equal(vm.runInContext('currentWorkbookState.version',local),'');
+ await local.currentWorkbookSaveCurrent();
+ assert.equal(requests,1,'Explicit shared save still available');
+ assert.equal(applied,2,'Saving the already opened file must not invalidate prepared documents');
+ assert.equal(vm.runInContext('currentWorkbookState.version',local),'v1.xlsx');
+ console.log('Workday mode: no automatic cloud traffic; explicit shared save preserves prepared documents');
+})().catch(err=>{console.error(err);process.exitCode=1});
