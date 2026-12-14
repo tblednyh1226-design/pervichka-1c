@@ -131,3 +131,50 @@ vm.runInContext(currentSrc+'\n'+
  assert.equal(vm.runInContext('currentWorkbookState.name',common),'updated.xlsx');
  console.log('Shared workbook: legacy upload paths, server acknowledgement, replacement, remote restore, failed save preservation passed');
 })().catch(err=>{console.error(err);process.exitCode=1});
+
+
+// Large Excel upload: no full-body POST; the server must receive every part
+// in order-independent, idempotent staging. A failed fetch retries only that part.
+(async()=>{
+ const {webcrypto}=require('node:crypto');
+ const large=new Uint8Array(300000);large.set([80,75,3,4]);
+ for(let i=4;i<large.length;i++)large[i]=i%251;
+ const parts=new Map(),requests=[],failed=new Set();
+ const reply=(url,body,transport)=>{
+  const u=new URL(url),action=u.searchParams.get('action');
+  requests.push({action,part:body.part,transport});
+  assert.ok(['chunk','finish'].includes(action),'Large file must not use full save');
+  if(action==='chunk'){
+   if(body.part===1&&transport==='fetch'&&!failed.has(1)){failed.add(1);throw new TypeError('Failed to fetch')}
+   const part=Buffer.from(body.payload,'base64');
+   assert.ok(part.length<=131072);
+   parts.set(body.part,part);
+   return {ok:true,part:body.part};
+  }
+  assert.equal(parts.size,body.count);
+  const joined=Buffer.concat([...parts.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]));
+  assert.deepEqual(joined,Buffer.from(large));
+  assert.equal(require('node:crypto').createHash('sha256').update(joined).digest('hex'),body.sha256);
+  return {ok:true,version:'test.xlsx',file_name:body.name,size_bytes:body.size,saved_at:'2026-12-14T05:30:00Z'};
+ };
+ class FakeXHR{
+  open(_method,url){this.url=url}setRequestHeader(){}
+  send(raw){try{this.responseText=JSON.stringify(reply(this.url,JSON.parse(raw),'xhr'));this.status=200;this.onload()}catch(e){this.onerror()}}
+ }
+ const ctx=vm.createContext({
+  document:{getElementById:commonNode},console,Date,Intl,URL,AbortController,setTimeout,clearTimeout,
+  crypto:webcrypto,btoa:x=>Buffer.from(x,'binary').toString('base64'),XMLHttpRequest:FakeXHR,
+  TypeError,Uint8Array,SUPABASE_URL:'https://demo.supabase.co',SUPABASE_KEY:'mock',
+  planGuestStored:()=>({deviceId:'11111111-1111-4111-8111-111111111111',token:'a'.repeat(32)}),
+  XLSX:{read:()=>({SheetNames:['14.12Пн']})},morningParseSheetDate:()=>true,
+  morningPrepareFromBytes(){},morningSetSource(){},productionClearSource(){},productionLoadIndependentBook(){},iikoLiveEnsureCatalog(){},
+  fetch:async(url,req)=>{const data=reply(url,JSON.parse(req.body),'fetch');return {ok:true,json:async()=>data}}
+ });
+ vm.runInContext(currentSrc,ctx);
+ assert.equal(await ctx.currentWorkbookUploadFile({name:'large.xlsx',size:large.byteLength,arrayBuffer:async()=>large.buffer}),true);
+ assert.equal(requests.filter(x=>x.action==='finish').length,1);
+ assert.equal(requests.filter(x=>x.transport==='xhr').length,1);
+ assert.equal(requests.filter(x=>x.part===1).length,2);
+ assert.equal(vm.runInContext('currentWorkbookState.name',ctx),'large.xlsx');
+ console.log('Large workbook: chunked upload, single-part XHR retry, SHA-256, server acknowledgement passed');
+})().catch(err=>{console.error(err);process.exitCode=1});
