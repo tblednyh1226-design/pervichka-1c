@@ -79,7 +79,7 @@ async function iikoDraftLoadCatalog(){
 // a multi-KB body; on failure, read only 12 mapping rows at a time.
 // The server checks the existing browser credential on EVERY request.
 // This does not bypass login, delete mappings, or send iiko documents.
-function iikoDraftMappingsXHR(action,extra={},timeoutMs=8000){
+function iikoDraftMappingsXHR(action,extra={},timeoutMs=8000,backup=false){
   return new Promise((resolve,reject)=>{
     const pair=typeof planGuestStored==='function'?planGuestStored():null;
     if(!pair?.deviceId||!/^[a-f0-9]{32}$/i.test(String(pair.token||''))||
@@ -89,10 +89,10 @@ function iikoDraftMappingsXHR(action,extra={},timeoutMs=8000){
       return;
     }
     const xhr=new XMLHttpRequest();
-    xhr.open('POST',planGuestApi,true);
+    xhr.open('POST',backup?planGuestBackupApi:planGuestApi,true);
     xhr.responseType='text';xhr.timeout=timeoutMs;
     xhr.setRequestHeader('Content-Type','application/json');
-    xhr.setRequestHeader('apikey',SUPABASE_KEY);
+    xhr.setRequestHeader('apikey',backup?planGuestBackupKey:SUPABASE_KEY);
     xhr.setRequestHeader('x-device-id',pair.deviceId);
     xhr.setRequestHeader('x-browser-token',pair.token);
     xhr.onload=()=>{
@@ -127,7 +127,9 @@ async function iikoDraftReadMappings(){
     let total=null;
     try{
       for(let offset=0;offset<2000;offset+=limit){
-        const page=await iikoDraftMappingsXHR('iiko_map_list_page',{offset,limit},6500);
+        let page;
+        try{page=await iikoDraftMappingsXHR('iiko_map_list_page',{offset,limit},6500);}
+        catch(e){if(typeof planGuestBackupApi!=='string')throw e;page=await iikoDraftMappingsXHR('iiko_map_list_page',{offset,limit},6500,true);}
         if(!Array.isArray(page?.mappings)||!Number.isSafeInteger(page.total)||
            page.total<0||page.total>2000||page.offset!==offset||
            (total!==null&&page.total!==total))
