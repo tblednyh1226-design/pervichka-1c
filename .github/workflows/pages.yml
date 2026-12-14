@@ -24,7 +24,7 @@ jobs:
           node-version: '22'
       - name: Validate frontend scripts
         run: |
-          for f in app.js production-morning.js production-bridge.js production-iiko-export.js production-iiko-live.js production-iiko.js production-tabs.js production-transfers-live.js customer-invoices.js; do
+          for f in app.js production-morning.js production-bridge.js production-iiko-export.js production-iiko-live.js production-iiko.js production-tabs.js production-transfers-live.js customer-invoices.js pomogator-v2-live.js; do
             node --check "$f"
           done
       - name: Test production dates and manual Excel upload
@@ -42,6 +42,7 @@ jobs:
           npm install --no-save --ignore-scripts playwright-core@1.58.2
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/pomogator-http.log 2>&1 &
           node tests/transfer-real-browser.cjs
+          POMOGATOR_TEST_V2=1 node tests/transfer-real-browser.cjs
       - uses: actions/configure-pages@v5
         with:
           enablement: true
