@@ -1,0 +1,26 @@
+name: Offline Windows dependencies
+on:
+  push:
+    branches: [local-windows-dependencies-20261214]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch pinned Excel library and optional portable Python
+        run: |
+          set -eu
+          mkdir -p offline/vendor
+          npm pack xlsx-js-style@1.2.0 --ignore-scripts --pack-destination /tmp
+          tar -xOzf /tmp/xlsx-js-style-1.2.0.tgz package/dist/xlsx.bundle.js > offline/vendor/xlsx.bundle.js
+          tar -xOzf /tmp/xlsx-js-style-1.2.0.tgz package/LICENSE > offline/vendor/XLSX-LICENSE.txt || true
+          test $(wc -c < offline/vendor/xlsx.bundle.js) -gt 100000
+          curl --fail --location --retry 1 --max-time 60 https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip -o offline/python-embed-amd64.zip || rm -f offline/python-embed-amd64.zip
+          sha256sum offline/vendor/xlsx.bundle.js > offline/SHA256SUMS.txt
+          if test -f offline/python-embed-amd64.zip; then unzip -tq offline/python-embed-amd64.zip; sha256sum offline/python-embed-amd64.zip >> offline/SHA256SUMS.txt; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-windows-dependencies
+          path: offline
+          retention-days: 1
