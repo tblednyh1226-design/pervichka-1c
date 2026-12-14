@@ -29,6 +29,7 @@ function iikoLiveReadViaXHR(action,extra,main,timeoutMs=12000,endpoint=IIKO_LIVE
     // project. Never send these credentials to an arbitrary endpoint.
     if(endpoint===((typeof planGuestApi==='string')?planGuestApi:null)&&
        typeof SUPABASE_KEY==='string')xhr.setRequestHeader('apikey',SUPABASE_KEY);
+    if(typeof planGuestBackupApi==='string'&&endpoint===planGuestBackupApi&&typeof planGuestBackupKey==='string')xhr.setRequestHeader('apikey',planGuestBackupKey);
     xhr.timeout=Math.max(1000,Math.min(12000,Number(timeoutMs)||12000));
     xhr.responseType='text';
     xhr.setRequestHeader('Content-Type','application/json');
@@ -196,7 +197,7 @@ async function iikoLiveGetCatalog(){
         try{
           if(attempt!==1){
             return await iikoLiveReadViaXHR('iiko_catalog_bridge',extra,main,
-              Math.min(6500,remaining),planGuestApi);
+              Math.min(6500,remaining),attempt===2&&typeof planGuestBackupApi==='string'?planGuestBackupApi:planGuestApi);
           }
           const ac=new AbortController();
           const timer=setTimeout(()=>ac.abort(),Math.min(6500,remaining));
