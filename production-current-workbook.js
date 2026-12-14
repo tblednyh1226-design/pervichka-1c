@@ -11,15 +11,15 @@ function currentWorkbookBusy(value){
   const e=document.getElementById(id);if(e)e.disabled=value;
  }
 }
-async function currentWorkbookRequest(action,extra={},body=null,binary=false){
+async function currentWorkbookRequest(action,extra={},body=null,binary=false,relay=false){
  const pair=currentWorkbookPair();if(!pair)throw Error('На этом устройстве не настроен доступ к общему плану');
- const url=new URL(SUPABASE_URL+'/functions/v1/pomogator-current-workbook');
+ const url=new URL(relay?'https://rgluzdxikpagugpmusbp.supabase.co/functions/v1/pomogator-workbook-relay':SUPABASE_URL+'/functions/v1/pomogator-current-workbook');
  url.searchParams.set('action',action);
  for(const [k,v] of Object.entries(extra))url.searchParams.set(k,String(v));
- const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),action==='latest'?12000:action==='chunk'?20000:90000);
+ const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),action==='latest'?12000:action==='chunk'?(relay?15000:8000):90000);
  try{
   const response=await fetch(url.href,{method:'POST',cache:'no-store',signal:ac.signal,headers:{
-   apikey:SUPABASE_KEY,'x-device-id':pair.deviceId,'x-browser-token':pair.token,
+   apikey:relay?planGuestBackupKey:SUPABASE_KEY,'x-device-id':pair.deviceId,'x-browser-token':pair.token,
    'Content-Type':body&&typeof body!=='string'?'application/octet-stream':'application/json'},body:body||'{}'});
   if(binary&&response.ok)return await response.arrayBuffer();
   const data=await response.json();
@@ -41,7 +41,7 @@ function currentWorkbookXHR(action,uploadId,json){
  url.searchParams.set('action',action);url.searchParams.set('upload_id',uploadId);
  return new Promise((resolve,reject)=>{
   const xhr=new XMLHttpRequest();
-  xhr.open('POST',url.href,true);xhr.timeout=action==='finish'?90000:20000;
+  xhr.open('POST',url.href,true);xhr.timeout=action==='finish'?90000:8000;
   xhr.setRequestHeader('Content-Type','application/json');xhr.setRequestHeader('apikey',SUPABASE_KEY);
   xhr.setRequestHeader('x-device-id',pair.deviceId);xhr.setRequestHeader('x-browser-token',pair.token);
   xhr.onload=()=>{try{const data=JSON.parse(xhr.responseText);if(xhr.status<200||xhr.status>=300||!data.ok)throw Error(data.error||'HTTP '+xhr.status);resolve(data)}catch(e){reject(e)}};
@@ -58,7 +58,10 @@ async function currentWorkbookStageCall(action,id,payload){
   if(typeof XMLHttpRequest==='undefined')throw e;
   // Only transient transport failures are eligible for retry.
   if(!(e instanceof TypeError)&&e?.name!=='AbortError'&&e?.name!=='SyntaxError'&&!/network|fetch|load failed|сетевая|прерв|timeout/i.test(String(e.message||e)))throw e;
-  return await currentWorkbookXHR(action,id,json);
+  try{return await currentWorkbookXHR(action,id,json)}catch(second){
+   if(!/сетев|превышено время|отменена|network|fetch|timeout/i.test(String(second.message||second)))throw second;
+   return await currentWorkbookRequest(action,{upload_id:id},json,false,true);
+  }
  }
 }
 async function currentWorkbookSaveChunked(bytes,name){
@@ -133,9 +136,11 @@ async function currentWorkbookUploadFile(file){
   if(file.size>currentWorkbookLimit)throw Error('Файл больше 15 МБ');
   currentWorkbookStatus('Проверяю Excel: '+file.name+'…');
   const bytes=await file.arrayBuffer();currentWorkbookValidate(bytes,file.name);selectedBytes=bytes;
+  // Local operation must not wait for the office internet or cloud upload.
+  currentWorkbookApply(bytes,file.name);
+  currentWorkbookStatus('Excel открыт. Можно работать с документами; общая копия ещё не сохранена.');
   const pair=currentWorkbookPair();
   if(!pair){
-   currentWorkbookApply(bytes,file.name);
    currentWorkbookStatus('Excel открыт локально, но НЕ сохранён для других устройств. Настройте доступ к MAIN и загрузите файл повторно.');
    if(typeof currentWorkbookSetup==='function')currentWorkbookSetup();
    return false;
@@ -144,12 +149,12 @@ async function currentWorkbookUploadFile(file){
   const result=bytes.byteLength>currentWorkbookPartSize?await currentWorkbookSaveChunked(bytes,file.name):await currentWorkbookRequest('save',{name:file.name},bytes);
   if(!result.version||result.file_name!==file.name||result.size_bytes!==bytes.byteLength||!result.saved_at)throw Error('Сервер не подтвердил сохранение файла');
   if(currentWorkbookPair()?.deviceId!==pair.deviceId)throw Error('Доступ изменился во время сохранения');
-  currentWorkbookApply(bytes,file.name,result);
+  Object.assign(currentWorkbookState,{version:result.version,savedAt:result.saved_at,deviceId:pair.deviceId});
+  morningSetSource('Актуальный общий план',result.saved_at);
   currentWorkbookStatus(currentWorkbookDescribe(result));
   return true;
  }catch(e){
-  let local=false;
-  if(selectedBytes&&!currentWorkbookState.bytes){try{currentWorkbookApply(selectedBytes,file.name);local=true;}catch{}}
+  const local=Boolean(selectedBytes&&currentWorkbookState.bytes===selectedBytes&&!currentWorkbookState.version);
   currentWorkbookStatus('Не удалось подтвердить загрузку общего плана: '+String(e.message||e)+(local?'. Excel открыт только на этом устройстве; на сервере не подтверждён.':'')+'. Нажмите «Открыть актуальный файл», чтобы проверить, что сохранено на сервере.');return false;
  }
  finally{currentWorkbookBusy(false);}
@@ -195,7 +200,7 @@ function currentWorkbookChoose(){
  const input=document.getElementById('currentWorkbookFile');
  if(input&&!input.disabled){input.value='';input.click();}
 }
-function currentWorkbookEnter(){if(currentWorkbookPair())void currentWorkbookOpen();else{currentWorkbookStatus('Введите короткий пароль один раз, чтобы открыть общий файл и iiko.');currentWorkbookSetup();}}
+function currentWorkbookEnter(){if(currentWorkbookState.bytes&&!currentWorkbookState.version){currentWorkbookStatus('Локальный Excel открыт. Общая копия не подтверждена; можно продолжать работу.');return;}if(currentWorkbookPair())void currentWorkbookOpen();else{currentWorkbookStatus('Введите короткий пароль один раз, чтобы открыть общий файл и iiko.');currentWorkbookSetup();}}
 let shortAccessBusy=false;
 function shortAccessStatus(message){const el=document.getElementById('shortAccessStatus');if(el)el.textContent=message;}
 function currentWorkbookSetup(){
