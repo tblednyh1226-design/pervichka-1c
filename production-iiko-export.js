@@ -79,7 +79,7 @@ async function iikoDraftLoadCatalog(){
 // a multi-KB body; on failure, read only 12 mapping rows at a time.
 // The server checks the existing browser credential on EVERY request.
 // This does not bypass login, delete mappings, or send iiko documents.
-function iikoDraftMappingsXHR(action,extra={},timeoutMs=30000,backup=false){
+function iikoDraftMappingsXHR(action,extra={},timeoutMs=60000,backup=false){
   return new Promise((resolve,reject)=>{
     const pair=typeof planGuestStored==='function'?planGuestStored():null;
     if(!pair?.deviceId||!/^[a-f0-9]{32}$/i.test(String(pair.token||''))||
@@ -119,7 +119,7 @@ async function iikoDraftReadMappings(){
   // Unit-test/non-browser compatibility: existing authenticated read helper.
   if(typeof XMLHttpRequest==='undefined')return await planGuestFetch('iiko_map_list');
   try{
-    const whole=await iikoDraftMappingsXHR('iiko_map_list',{},30000);
+    const whole=await iikoDraftMappingsXHR('iiko_map_list',{},60000);
     if(!Array.isArray(whole.mappings))throw Error('Полный список соответствий повреждён');
     return whole;
   }catch(fullError){
@@ -128,8 +128,8 @@ async function iikoDraftReadMappings(){
     try{
       for(let offset=0;offset<2000;offset+=limit){
         let page;
-        try{page=await iikoDraftMappingsXHR('iiko_map_list_page',{offset,limit},25000);}
-        catch(e){if(typeof planGuestBackupApi!=='string')throw e;page=await iikoDraftMappingsXHR('iiko_map_list_page',{offset,limit},25000,true);}
+        try{page=await iikoDraftMappingsXHR('iiko_map_list_page',{offset,limit},60000);}
+        catch(e){if(typeof planGuestBackupApi!=='string')throw e;page=await iikoDraftMappingsXHR('iiko_map_list_page',{offset,limit},60000,true);}
         if(!Array.isArray(page?.mappings)||!Number.isSafeInteger(page.total)||
            page.total<0||page.total>2000||page.offset!==offset||
            (total!==null&&page.total!==total))
