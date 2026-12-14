@@ -209,3 +209,29 @@ vm.runInContext(currentSrc+'\n'+
  assert.equal(vm.runInContext('currentWorkbookState.version',local),'v1.xlsx');
  console.log('Workday mode: no automatic cloud traffic; explicit shared save preserves prepared documents');
 })().catch(err=>{console.error(err);process.exitCode=1});
+
+(async()=>{
+ const nodes=new Map();
+ const node=id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',disabled:false,replaceChildren(){}});return nodes.get(id)};
+ let requests=0,applied=0;
+ const source=new Uint8Array([80,75,3,4,0,1]).buffer;
+ const local=vm.createContext({
+  document:{body:{dataset:{workbookStorage:'local'}},getElementById:node},console,Date,Intl,URL,AbortController,setTimeout,clearTimeout,
+  SUPABASE_URL:'https://demo.supabase.co',SUPABASE_KEY:'mock',
+  planGuestStored:()=>({deviceId:'11111111-1111-4111-8111-111111111111',token:'a'.repeat(32)}),
+  XLSX:{read:()=>({SheetNames:['14.12Пн']})},morningParseSheetDate:()=>true,
+  morningPrepareFromBytes(){applied++},morningSetSource(){},productionClearSource(){},productionLoadIndependentBook(){applied++},iikoLiveEnsureCatalog(){},
+  fetch:async()=>{requests++;throw Error('Cloud must not be used by V2 Excel')}
+ });
+ vm.runInContext(currentSrc,local);
+ local.currentWorkbookEnter();
+ assert.equal(await local.currentWorkbookUploadFile({name:'local.xlsx',size:source.byteLength,arrayBuffer:async()=>source},true),true);
+ assert.equal(applied,2);
+ assert.equal(await local.currentWorkbookSaveCurrent(),false);
+ await local.currentWorkbookOpen();
+ await assert.rejects(()=>local.currentWorkbookRequest('latest'),/отключён/);
+ assert.equal(requests,0,'V2 never saves or retrieves Excel remotely, even if requested');
+ assert.equal(vm.runInContext('currentWorkbookState.name',local),'local.xlsx');
+ assert.equal(vm.runInContext('currentWorkbookState.version',local),'');
+ console.log('V2 local-only: upload, explicit save, reopen and cloud request guard passed');
+})().catch(err=>{console.error(err);process.exitCode=1});
