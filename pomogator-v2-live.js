@@ -95,8 +95,30 @@ function v2DownloadDiagnostics(){
  v2RefreshDiagnostics();const url=URL.createObjectURL(new Blob([v2El('v2DiagnosticsText').textContent],{type:'text/plain;charset=utf-8'}));
  const a=document.createElement('a');a.href=url;a.download='Pomogator-diagnostics.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
+
+/* Presentation only: keep actual warning and readiness nodes unchanged. */
+function v2SimplifyCopy(){
+ const prefixes=[
+  'Большие пироги:', 'Сначала сравнивается название до первой скобки',
+  'Все блюда сопоставлены с текущим справочником iiko',
+  'Объединены повторные строки в одном акте',
+  'В памяти ', 'Общий справочник для приготовления и перемещений.',
+  'Поиск, выбор блюда и кнопка', 'Перемещения отправляются в iiko в любом порядке',
+  'Если название склада iiko отличается от названия в плане',
+  'Сумма появится после подключения достоверной себестоимости.'
+ ];
+ for(const el of document.querySelectorAll('#morningPreview p:not([id]),#iikoDraftResult p:not([id]),#prodresult p:not([id])')){
+  if(prefixes.some(prefix=>el.textContent.trim().startsWith(prefix)))el.classList.add('v2-tech-copy');
+ }
+ const info=v2El('morningWorkbookInfo')?.textContent||'';
+ const warning=info.includes('ВНИМАНИЕ:')?info.slice(info.indexOf('ВНИМАНИЕ:')):info.includes('Названия вкладок не содержат дат')?'В Excel не найдены даты. Проверьте файл.':'';
+ v2Set('v2WorkbookWarning',warning);
+}
+
 document.addEventListener('DOMContentLoaded',()=>{
  v2Set('v2Today',new Date().toLocaleDateString('ru-RU',{day:'numeric',month:'long',weekday:'long'}));
- v2Navigate('cooking');currentWorkbookEnter();
+ v2Navigate('cooking');currentWorkbookEnter();v2SimplifyCopy();
+ const observer=new MutationObserver(v2SimplifyCopy);
+ for(const id of ['morningPreview','iikoDraftResult','prodresult','morningWorkbookInfo']){const el=v2El(id);if(el)observer.observe(el,{childList:true,subtree:true,characterData:true});}
  setInterval(()=>{v2RefreshConnection();if(v2ActiveView==='diagnostics')v2RefreshDiagnostics();},1000);
 });
