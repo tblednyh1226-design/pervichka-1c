@@ -128,7 +128,8 @@ vm.runInContext(currentSrc+'\n'+
  assert.equal(await common.morningLoadManualBlob(file('failed.xlsx')),false);
  assert.equal(remote.file_name,'updated.xlsx','A failed save preserves prior server version');
  assert.match(commonNode('currentWorkbookStatus').textContent,/Не удалось подтвердить загрузку/);
- assert.equal(vm.runInContext('currentWorkbookState.name',common),'updated.xlsx');
+ assert.equal(vm.runInContext('currentWorkbookState.name',common),'failed.xlsx','Locally selected plan remains usable despite failed cloud save');
+ assert.equal(vm.runInContext('currentWorkbookState.version',common),'','Failed cloud save must never mark local plan as shared');
  console.log('Shared workbook: legacy upload paths, server acknowledgement, replacement, remote restore, failed save preservation passed');
 })().catch(err=>{console.error(err);process.exitCode=1});
 
