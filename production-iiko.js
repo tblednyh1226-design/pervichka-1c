@@ -72,7 +72,9 @@ function productionLoadIndependentBook(bytes,name){
  }
 }
 async function productionOpen(){
- const file=document.getElementById('prodfile')?.files?.[0];
+ const input=document.getElementById('prodfile');
+ if(typeof currentWorkbookUpload==='function')return await currentWorkbookUpload(input);
+ const file=input?.files?.[0];
  if(!file||productionMainBusy)return;
  const status=document.getElementById('prodstatus');
  productionClearSource('Читаю отдельный Excel для перемещений…');
@@ -131,7 +133,10 @@ async function productionMainRequest(){
     const status=document.getElementById('prodstatus');
     if(status)status.textContent='Новый Excel для перемещений готов. Скачиваю…';
     const bytes=await productionMainDownload(r.download_url,job.job_id);
-    productionLoadIndependentBook(bytes,'План перемещений с MAIN.xlsx');
+    if(typeof currentWorkbookUploadFile==='function'){
+     const saved=await currentWorkbookUploadFile({name:'ПЛАН ПРОИЗВОДСТВА.xlsx',size:bytes.byteLength,arrayBuffer:async()=>bytes});
+     if(!saved)throw Error('Общий план не сохранён; проверьте статус в верхнем блоке');
+    }else productionLoadIndependentBook(bytes,'План перемещений с MAIN.xlsx');
     return;
    }
    const status=document.getElementById('prodstatus');
@@ -154,6 +159,7 @@ async function productionMainRequest(){
 // Read the last completed MAIN job WITHOUT creating a new request.
 // The transfer workbook remains independent of the morning cooking workbook.
 async function productionMainLoadLatest(){
+ if(typeof currentWorkbookOpen==='function')return await currentWorkbookOpen();
  if(productionMainBusy)return;
  if(typeof planGuestFetch!=='function'||typeof planGuestTransport!=='function'){
    productionError(Error('Модуль подключения MAIN не загружен'));return;
