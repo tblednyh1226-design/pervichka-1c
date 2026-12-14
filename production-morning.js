@@ -590,6 +590,7 @@ function morningExportPreview(which='ALL'){
 
 // Manual file selection does not require the MAIN agent to be online.
 async function morningLoadManualBlob(file){
+  if(typeof currentWorkbookUploadFile==='function')return await currentWorkbookUploadFile(file);
   if(!file)return;
   const requestId=++morningState.manualImportSeq;
   const status=document.getElementById('morningStatus');
@@ -684,6 +685,7 @@ async function morningLoadSavedWorkbook(){
   return true;
 }
 async function morningOpenLastAvailable(){
+  if(typeof currentWorkbookOpen==='function')return await currentWorkbookOpen();
   try{
     if(await morningLoadSavedWorkbook())return;
   }catch(e){
