@@ -17,7 +17,7 @@ function iikoLiveStatus(text,isError=false){
 // created a document even when the response cannot be read.
 // Read-only catalogue transport: small pages via POST. The upload action
 // always uses its original single request, never a fallback or automatic retry.
-function iikoLiveReadViaXHR(action,extra,main,timeoutMs=12000,endpoint=IIKO_LIVE_ENDPOINT){
+function iikoLiveReadViaXHR(action,extra,main,timeoutMs=30000,endpoint=IIKO_LIVE_ENDPOINT){
   return new Promise((resolve,reject)=>{
     if(typeof XMLHttpRequest==='undefined'){
       reject(Error('Резервный HTTP-транспорт недоступен в этом браузере.'));
@@ -30,7 +30,7 @@ function iikoLiveReadViaXHR(action,extra,main,timeoutMs=12000,endpoint=IIKO_LIVE
     if(endpoint===((typeof planGuestApi==='string')?planGuestApi:null)&&
        typeof SUPABASE_KEY==='string')xhr.setRequestHeader('apikey',SUPABASE_KEY);
     if(typeof planGuestBackupApi==='string'&&endpoint===planGuestBackupApi&&typeof planGuestBackupKey==='string')xhr.setRequestHeader('apikey',planGuestBackupKey);
-    xhr.timeout=Math.max(1000,Math.min(12000,Number(timeoutMs)||12000));
+    xhr.timeout=Math.max(1000,Math.min(45000,Number(timeoutMs)||30000));
     xhr.responseType='text';
     xhr.setRequestHeader('Content-Type','application/json');
     xhr.setRequestHeader('Accept','application/json');
@@ -67,7 +67,7 @@ async function iikoLiveCall(action,extra={}){
   const attempts=action==='catalog_page'?1:readonly?2:1;
   for(let attempt=0;attempt<attempts;attempt++){
     const controller=new AbortController();
-    const timeout=setTimeout(()=>controller.abort(),readonly?8500:90000);
+    const timeout=setTimeout(()=>controller.abort(),readonly?30000:90000);
     try{
       const response=await fetch(IIKO_LIVE_ENDPOINT,{
         method:'POST',cache:'no-store',redirect:'error',
@@ -187,7 +187,7 @@ async function iikoLiveGetCatalog(){
     // but some browsers fail to receive larger response bodies. Retry only
     // individual READ requests, never the document submission.
     const source_keys=[...sourceKeys],max=20000,limit=6;
-    const deadline=Date.now()+55000;
+    const deadline=Date.now()+180000;
     const pageRead=async(offset)=>{
       const extra={source_keys,page:true,offset,limit};
       let lastError;
@@ -197,10 +197,10 @@ async function iikoLiveGetCatalog(){
         try{
           if(attempt!==1){
             return await iikoLiveReadViaXHR('iiko_catalog_bridge',extra,main,
-              Math.min(6500,remaining),attempt===2&&typeof planGuestBackupApi==='string'?planGuestBackupApi:planGuestApi);
+              Math.min(25000,remaining),attempt===2&&typeof planGuestBackupApi==='string'?planGuestBackupApi:planGuestApi);
           }
           const ac=new AbortController();
-          const timer=setTimeout(()=>ac.abort(),Math.min(6500,remaining));
+          const timer=setTimeout(()=>ac.abort(),Math.min(25000,remaining));
           try{
             const headers={'Content-Type':'application/json','Accept':'application/json',
               'x-device-id':main.deviceId,'x-browser-token':main.token};
@@ -260,7 +260,7 @@ async function iikoLiveGetCatalog(){
   iikoLiveStatus('Получаю компактный справочник iiko одним запросом…');
   let compactError=null;
   try{
-    const compact=await iikoLiveReadViaXHR('catalog_compact',{},main,10000);
+    const compact=await iikoLiveReadViaXHR('catalog_compact',{},main,30000);
     if(compact.format!=='rows-v1'||!Array.isArray(compact.catalog)||
        !Array.isArray(compact.stores))
       throw Error('Неверный формат компактного справочника iiko.');
@@ -295,7 +295,7 @@ async function iikoLiveGetCatalog(){
   }
   // Bound the entire read-only fallback. If the browser/network keeps
   // dropping responses, stop with an actionable error instead of spinning.
-  const deadline=Date.now()+45000;
+  const deadline=Date.now()+150000;
   const limit=120,maximum=20000,stores=[];
   const products=[],ids=new Set();
   let total=null;
@@ -307,7 +307,7 @@ async function iikoLiveGetCatalog(){
       // XHR first avoids the delayed fetch Response.text() stream. Only on
       // XHR failure do we use the pre-existing fetch-based read-only fallback.
       page=await iikoLiveReadViaXHR('catalog_page',{offset,limit},main,
-        Math.min(12000,Math.max(1000,deadline-Date.now())));
+        Math.min(30000,Math.max(1000,deadline-Date.now())));
     }catch(xhrError){
       try{
         if(Date.now()>=deadline)
