@@ -16,16 +16,76 @@ async function currentWorkbookRequest(action,extra={},body=null,binary=false){
  const url=new URL(SUPABASE_URL+'/functions/v1/pomogator-current-workbook');
  url.searchParams.set('action',action);
  for(const [k,v] of Object.entries(extra))url.searchParams.set(k,String(v));
- const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),action==='latest'?12000:90000);
+ const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),action==='latest'?12000:action==='chunk'?20000:90000);
  try{
   const response=await fetch(url.href,{method:'POST',cache:'no-store',signal:ac.signal,headers:{
    apikey:SUPABASE_KEY,'x-device-id':pair.deviceId,'x-browser-token':pair.token,
-   'Content-Type':body?'application/octet-stream':'application/json'},body:body||'{}'});
+   'Content-Type':body&&typeof body!=='string'?'application/octet-stream':'application/json'},body:body||'{}'});
   if(binary&&response.ok)return await response.arrayBuffer();
   const data=await response.json();
   if(!response.ok||!data?.ok)throw Error(data?.error||'Ошибка сервера '+response.status);
   return data;
  }finally{clearTimeout(timer)}
+}
+// File staging is idempotent by upload ID and chunk number. Never repeat
+// any iiko document POST here; only private Excel chunks are retried.
+const currentWorkbookPartSize=131072;
+function currentWorkbookPartBase64(bytes){
+ let binary='';
+ for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+ return btoa(binary);
+}
+function currentWorkbookXHR(action,uploadId,json){
+ const pair=currentWorkbookPair();if(!pair)return Promise.reject(Error('Нет доступа к общему плану'));
+ const url=new URL(SUPABASE_URL+'/functions/v1/pomogator-current-workbook');
+ url.searchParams.set('action',action);url.searchParams.set('upload_id',uploadId);
+ return new Promise((resolve,reject)=>{
+  const xhr=new XMLHttpRequest();
+  xhr.open('POST',url.href,true);xhr.timeout=action==='finish'?90000:20000;
+  xhr.setRequestHeader('Content-Type','application/json');xhr.setRequestHeader('apikey',SUPABASE_KEY);
+  xhr.setRequestHeader('x-device-id',pair.deviceId);xhr.setRequestHeader('x-browser-token',pair.token);
+  xhr.onload=()=>{try{const data=JSON.parse(xhr.responseText);if(xhr.status<200||xhr.status>=300||!data.ok)throw Error(data.error||'HTTP '+xhr.status);resolve(data)}catch(e){reject(e)}};
+  xhr.onerror=()=>reject(Error('Сетевой сбой при передаче части Excel'));
+  xhr.ontimeout=()=>reject(Error('Превышено время передачи части Excel'));
+  xhr.onabort=()=>reject(Error('Передача части отменена'));
+  xhr.send(json);
+ });
+}
+async function currentWorkbookStageCall(action,id,payload){
+ const json=JSON.stringify(payload);
+ try{return await currentWorkbookRequest(action,{upload_id:id},json)}
+ catch(e){
+  if(typeof XMLHttpRequest==='undefined')throw e;
+  // Only transient transport failures are eligible for retry.
+  if(!(e instanceof TypeError)&&e?.name!=='AbortError'&&e?.name!=='SyntaxError'&&!/network|fetch|load failed|сетевая|прерв|timeout/i.test(String(e.message||e)))throw e;
+  return await currentWorkbookXHR(action,id,json);
+ }
+}
+async function currentWorkbookSaveChunked(bytes,name){
+ const pair=currentWorkbookPair();
+ if(!pair)throw Error('Нет доступа к общему плану');
+ const id=crypto.randomUUID(),view=new Uint8Array(bytes);
+ const count=Math.ceil(view.length/currentWorkbookPartSize);
+ const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+ let cursor=0,done=0,failed=null;
+ const worker=async()=>{
+  while(cursor<count&&!failed){
+   const part=cursor++;
+   try{
+    if(currentWorkbookPair()?.deviceId!==pair.deviceId)throw Error('Доступ изменился во время загрузки');
+    const payload=currentWorkbookPartBase64(view.subarray(part*currentWorkbookPartSize,(part+1)*currentWorkbookPartSize));
+    const reply=await currentWorkbookStageCall('chunk',id,{part,payload});
+    if(reply.part!==part&&!reply.already_saved)throw Error('Сервер не подтвердил часть '+(part+1));
+    done++;
+    currentWorkbookStatus('Сохраняю общий план: '+name+' · '+Math.floor(done/count*100)+'% ('+done+' из '+count+' частей)');
+   }catch(e){failed=e;}
+  }
+ };
+ await Promise.all(Array.from({length:Math.min(count,3)},worker));
+ if(failed)throw failed;
+ if(done!==count)throw Error('Не все части Excel переданы');
+ currentWorkbookStatus('Проверяю целостность Excel и сохраняю общий файл…');
+ return await currentWorkbookStageCall('finish',id,{name,size:view.length,count,sha256});
 }
 function currentWorkbookValidate(bytes,name){
  if(!/\.xlsx$/i.test(name)||bytes.byteLength<4||bytes.byteLength>currentWorkbookLimit)
@@ -68,10 +128,11 @@ async function currentWorkbookUpload(input){
 async function currentWorkbookUploadFile(file){
  if(!file||currentWorkbookState.busy)return false;
  currentWorkbookBusy(true);
+ let selectedBytes=null;
  try{
   if(file.size>currentWorkbookLimit)throw Error('Файл больше 15 МБ');
   currentWorkbookStatus('Проверяю Excel: '+file.name+'…');
-  const bytes=await file.arrayBuffer();currentWorkbookValidate(bytes,file.name);
+  const bytes=await file.arrayBuffer();currentWorkbookValidate(bytes,file.name);selectedBytes=bytes;
   const pair=currentWorkbookPair();
   if(!pair){
    currentWorkbookApply(bytes,file.name);
@@ -80,13 +141,17 @@ async function currentWorkbookUploadFile(file){
    return false;
   }
   currentWorkbookStatus('Сохраняю общий план: '+file.name+'…');
-  const result=await currentWorkbookRequest('save',{name:file.name},bytes);
+  const result=bytes.byteLength>currentWorkbookPartSize?await currentWorkbookSaveChunked(bytes,file.name):await currentWorkbookRequest('save',{name:file.name},bytes);
   if(!result.version||result.file_name!==file.name||result.size_bytes!==bytes.byteLength||!result.saved_at)throw Error('Сервер не подтвердил сохранение файла');
   if(currentWorkbookPair()?.deviceId!==pair.deviceId)throw Error('Доступ изменился во время сохранения');
   currentWorkbookApply(bytes,file.name,result);
   currentWorkbookStatus(currentWorkbookDescribe(result));
   return true;
- }catch(e){currentWorkbookStatus('Не удалось подтвердить загрузку общего плана: '+String(e.message||e)+'. Нажмите «Открыть актуальный файл», чтобы проверить, что сохранено на сервере.');return false;}
+ }catch(e){
+  let local=false;
+  if(selectedBytes&&!currentWorkbookState.bytes){try{currentWorkbookApply(selectedBytes,file.name);local=true;}catch{}}
+  currentWorkbookStatus('Не удалось подтвердить загрузку общего плана: '+String(e.message||e)+(local?'. Excel открыт только на этом устройстве; на сервере не подтверждён.':'')+'. Нажмите «Открыть актуальный файл», чтобы проверить, что сохранено на сервере.');return false;
+ }
  finally{currentWorkbookBusy(false);}
 }
 async function currentWorkbookDownload(meta){
