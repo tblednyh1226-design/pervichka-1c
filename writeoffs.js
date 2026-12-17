@@ -449,7 +449,7 @@ function drawJournal(){
   const summary=rows.filter(x=>x.name&&Number(String(x.qty||'0').replace(',','.'))>0).length;
   const auth=d.created_by===userId;
   return '<div class="journal-row"><div><b>'+niceDate(d.doc_date)+' · '+esc(d.warehouse)
-   +' <span class="tag '+(sent?'sent':'')+'">'+(sent?'Отправлено':'Черновик')+'</span></b>'
+   +' <span class="tag '+(sent?'sent':'')+'">'+(sent?'Отправлено':'Черновик')+'</span>'+(sent?' · '+esc(({pending:'Ожидает согласования',accepted:'Акцептовано',rejected:'Отклонено',legacy:'Без согласования'}[d.approval_status]||'Без согласования')):'')+'</b>'
    +'<small>'+(d.shift?esc(d.shift)+' · ':'')+(d.staff_name?esc(d.staff_name)+' · ':'')+summary+' поз. · создано '+new Date(d.created_at).toLocaleString('ru-RU')+'</small></div>'
    +'<div class="actions"><button data-action="open" data-id="'+esc(d.id)+'">'+(sent?'Посмотреть':(auth?'Открыть':'Посмотреть'))+'</button>'
    +'<button data-action="copy" data-id="'+esc(d.id)+'">Создать копию</button>'
